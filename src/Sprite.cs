@@ -1,0 +1,282 @@
+// Pixel-art renderer for Clawd: body, faces, skins, accessories and props.
+using System;
+using System.Drawing;
+
+class Skin
+{
+    public string Name;
+    public Color Body, Shade, Eye, Glint;
+    public Skin(string n, Color body, Color shade, Color eye, Color glint) { Name = n; Body = body; Shade = shade; Eye = eye; Glint = glint; }
+}
+
+static class Skins
+{
+    public static readonly Skin[] All = {
+        new Skin("كلاسيك", Color.FromArgb(217,119,87),  Color.FromArgb(178,88,60),   Color.FromArgb(28,24,22),   Color.FromArgb(255,236,224)),
+        new Skin("وردي",   Color.FromArgb(236,130,172), Color.FromArgb(196,90,134),  Color.FromArgb(48,22,36),   Color.FromArgb(255,235,245)),
+        new Skin("أزرق",   Color.FromArgb(98,158,232),  Color.FromArgb(62,116,190),  Color.FromArgb(16,26,48),   Color.FromArgb(230,242,255)),
+        new Skin("أخضر",   Color.FromArgb(112,190,112), Color.FromArgb(70,146,82),   Color.FromArgb(18,40,22),   Color.FromArgb(236,255,236)),
+        new Skin("ذهبي",   Color.FromArgb(234,188,72),  Color.FromArgb(194,146,40),  Color.FromArgb(52,36,10),   Color.FromArgb(255,248,220)),
+        new Skin("شبح",    Color.FromArgb(226,229,236), Color.FromArgb(182,188,200), Color.FromArgb(58,60,82),   Color.FromArgb(255,255,255)),
+        new Skin("ليلي",   Color.FromArgb(124,98,206),  Color.FromArgb(86,66,160),   Color.FromArgb(250,238,190),Color.FromArgb(255,255,255)),
+    };
+}
+
+class Pose
+{
+    public int Leg, ArmL, ArmR, Eyes, EyeDx, EyeDy, Mouth, BodyDx, Prop, PropFrame;
+    public bool Sit, Dangle, FaceLeft, FreeEyes;
+
+    public void Reset()
+    {
+        Leg = ArmL = ArmR = Eyes = EyeDx = EyeDy = Mouth = BodyDx = Prop = PropFrame = 0;
+        Sit = Dangle = FaceLeft = false;
+        FreeEyes = true;
+    }
+}
+
+static class Sprite
+{
+    public static readonly string[] AccessoryNames = { "بلا", "قبعة", "نظارات", "تاج", "سماعات", "فيونكة", "كاب", "طاقية نوم" };
+
+    public const int EyeOpen = 0, EyeClosed = 1, EyeHappy = 2, EyeDizzy = 3, EyeSad = 4, EyeHeart = 5, EyeWide = 6;
+    public const int MouthNone = 0, MouthO = 1, MouthSmile = 2, MouthSmall = 3;
+    public const int PropNone = 0, PropLaptop = 1, PropBook = 2, PropCookie = 3, PropBalls = 4, PropMug = 5;
+
+    static Graphics G;
+    static float X0, Y0;
+    static int S;
+
+    static void F(Color c, double cx, double cy, double w, double h)
+    {
+        int x = (int)Math.Round(X0 + cx * S), y = (int)Math.Round(Y0 + cy * S);
+        int x2 = (int)Math.Round(X0 + (cx + w) * S), y2 = (int)Math.Round(Y0 + (cy + h) * S);
+        if (x2 <= x) x2 = x + 1;
+        if (y2 <= y) y2 = y + 1;
+        using (SolidBrush b = new SolidBrush(c)) G.FillRectangle(b, x, y, x2 - x, y2 - y);
+    }
+
+    /// Draws the 12x8-cell pet with its top-left at (ox, oy); accessories go above, props in front.
+    public static void Draw(Graphics g, int ox, int oy, int cell, Pose p, Skin sk, int acc, int frame)
+    {
+        G = g; S = cell;
+        X0 = ox + p.BodyDx * cell;
+        Y0 = oy + (p.Sit ? 2 * cell : 0) - (p.Dangle ? cell : 0);
+
+        // legs
+        if (!p.Sit)
+        {
+            int[] legs = { 2, 4, 7, 9 };
+            for (int i = 0; i < 4; i++)
+            {
+                double len = p.Dangle ? 3 : 2;
+                if (p.Leg == 1 && (i == 0 || i == 2)) len = 1;
+                if (p.Leg == 2 && (i == 1 || i == 3)) len = 1;
+                if (p.Dangle && (frame / 4 + i) % 2 == 0) len = 2;
+                F(sk.Body, legs[i], 6, 1, len);
+            }
+        }
+
+        // torso + arms
+        F(sk.Body, 2, 0, 8, 6);
+        F(sk.Shade, 2, 5, 8, 1);
+        F(sk.Body, 0, 3 + p.ArmL, 2, 2);
+        F(sk.Body, 10, 3 + p.ArmR, 2, 2);
+
+        // face
+        int e1 = 3 + p.EyeDx, e2 = 8 + p.EyeDx;
+        double ey = 1 + p.EyeDy;
+        foreach (int e in new int[] { e1, e2 }) DrawEye(sk, p.Eyes, e, ey, e == e1);
+        switch (p.Mouth)
+        {
+            case MouthO: F(sk.Eye, 5, 3.5, 2, 1); break;
+            case MouthSmile: F(sk.Eye, 5, 3.75, 2, 0.5); F(sk.Eye, 4.5, 3.25, 0.5, 0.5); F(sk.Eye, 7, 3.25, 0.5, 0.5); break;
+            case MouthSmall: F(sk.Eye, 5.5, 3.5, 1, 0.75); break;
+        }
+
+        DrawAccessory(sk, acc, p, e1, e2);
+        DrawProp(sk, p, frame);
+    }
+
+    static void DrawEye(Skin sk, int mode, int e, double ey, bool left)
+    {
+        switch (mode)
+        {
+            case EyeOpen:
+            case EyeWide:
+                F(sk.Eye, e, ey, 1, 2);
+                F(sk.Glint, e, ey, 0.5, 0.5);
+                if (mode == EyeWide) F(sk.Eye, e - 0.25, ey - 0.25, 1.5, 0.25);
+                break;
+            case EyeClosed:
+                F(sk.Eye, e - 0.25, ey + 1.25, 1.5, 0.5);
+                break;
+            case EyeHappy:
+                F(sk.Eye, e - 0.5, ey + 1, 0.5, 0.5);
+                F(sk.Eye, e, ey + 0.5, 1, 0.5);
+                F(sk.Eye, e + 1, ey + 1, 0.5, 0.5);
+                break;
+            case EyeDizzy:
+                F(sk.Eye, e - 0.5, ey, 0.5, 0.5); F(sk.Eye, e + 1, ey, 0.5, 0.5);
+                F(sk.Eye, e + 0.25, ey + 0.75, 0.5, 0.5);
+                F(sk.Eye, e - 0.5, ey + 1.5, 0.5, 0.5); F(sk.Eye, e + 1, ey + 1.5, 0.5, 0.5);
+                break;
+            case EyeSad:
+                F(sk.Eye, e, ey + 1, 1, 1);
+                F(sk.Eye, left ? e + 0.75 : e - 0.25, ey + 0.25, 0.5, 0.5);
+                break;
+            case EyeHeart:
+                {
+                    Color r = Color.FromArgb(232, 64, 92);
+                    F(r, e - 0.5, ey + 0.25, 0.75, 0.5); F(r, e + 0.75, ey + 0.25, 0.75, 0.5);
+                    F(r, e - 0.5, ey + 0.75, 2, 0.5);
+                    F(r, e, ey + 1.25, 1, 0.5);
+                    break;
+                }
+        }
+    }
+
+    static void DrawAccessory(Skin sk, int acc, Pose p, int e1, int e2)
+    {
+        switch (acc)
+        {
+            case 1: // party hat
+                {
+                    Color a = Color.FromArgb(232, 82, 96), b = Color.FromArgb(246, 204, 72);
+                    F(a, 4, -1, 4, 1); F(b, 4.5, -2, 3, 1); F(a, 5, -3, 2, 1);
+                    F(Color.FromArgb(255, 246, 214), 5.5, -4, 1, 1);
+                    break;
+                }
+            case 2: // sunglasses
+                {
+                    Color k = Color.FromArgb(22, 22, 28), w = Color.FromArgb(150, 170, 200);
+                    F(k, e1 - 0.75, 0.75, 2.5, 1.75); F(k, e2 - 0.75, 0.75, 2.5, 1.75);
+                    F(k, e1 + 1.75, 1, e2 - e1 - 2.5, 0.5);
+                    F(w, e1 - 0.25, 1, 0.5, 0.5); F(w, e2 - 0.25, 1, 0.5, 0.5);
+                    break;
+                }
+            case 3: // crown
+                {
+                    Color gd = Color.FromArgb(246, 198, 64), dk = Color.FromArgb(204, 150, 36);
+                    F(gd, 3, -1, 6, 1); F(dk, 3, -0.25, 6, 0.25);
+                    F(gd, 3, -2, 1, 1); F(gd, 5.5, -2, 1, 1); F(gd, 8, -2, 1, 1);
+                    F(Color.FromArgb(220, 60, 80), 5.5, -0.75, 1, 0.5);
+                    break;
+                }
+            case 4: // headphones
+                {
+                    Color band = Color.FromArgb(52, 52, 62), cup = Color.FromArgb(92, 164, 232);
+                    F(band, 2.5, -1, 7, 0.75);
+                    F(band, 1.75, -0.5, 0.75, 1.5); F(band, 9.5, -0.5, 0.75, 1.5);
+                    F(cup, 1.25, 0.75, 1.25, 2); F(cup, 9.5, 0.75, 1.25, 2);
+                    break;
+                }
+            case 5: // bow
+                {
+                    Color pk = Color.FromArgb(240, 112, 164), dk = Color.FromArgb(196, 70, 124);
+                    F(pk, 6.5, -1.5, 1.25, 1.5); F(pk, 8.25, -1.5, 1.25, 1.5);
+                    F(dk, 7.75, -1.25, 0.5, 1);
+                    break;
+                }
+            case 6: // cap
+                {
+                    Color c = Color.FromArgb(70, 120, 212), d = Color.FromArgb(46, 86, 170);
+                    F(c, 2.5, -1, 7, 1); F(c, 3.5, -1.75, 5, 0.75);
+                    F(d, p.FaceLeft ? 0.5 : 9.5, -0.5, 2, 0.5);
+                    F(Color.White, 5.75, -1.5, 0.5, 0.5);
+                    break;
+                }
+            case 7: // night cap, drooping to the side with a pom-pom
+                {
+                    Color c = Color.FromArgb(84, 104, 196), d = Color.FromArgb(62, 78, 160), w = Color.FromArgb(246, 246, 250);
+                    F(w, 2.5, -0.75, 7, 0.75);
+                    F(c, 3, -1.75, 6, 1); F(d, 3, -1.75, 6, 0.25);
+                    F(c, 4.5, -2.75, 4.5, 1);
+                    F(c, 7, -3.5, 3, 0.75);
+                    F(c, 9.5, -3, 1, 1);
+                    F(w, 10, -2.25, 1.25, 1.25);
+                    break;
+                }
+        }
+    }
+
+    static void DrawProp(Skin sk, Pose p, int frame)
+    {
+        switch (p.Prop)
+        {
+            case PropLaptop:
+                {
+                    F(Color.FromArgb(72, 74, 86), 3, 3, 6, 3.5);
+                    F(Color.FromArgb(96, 98, 112), 3, 3, 6, 0.5);
+                    F(Color.FromArgb(217, 119, 87), 5.5, 4.25, 1, 1);
+                    F(Color.FromArgb(160, 162, 172), 2, 6.5, 8, 0.75);
+                    bool a = p.PropFrame % 2 == 0;
+                    F(sk.Body, a ? 2.5 : 3.25, 6, 1, 0.5);
+                    F(sk.Body, a ? 8.25 : 7.5, 6, 1, 0.5);
+                    break;
+                }
+            case PropBook:
+                {
+                    Color cover = Color.FromArgb(150, 84, 52), page = Color.FromArgb(246, 240, 226), line = Color.FromArgb(186, 174, 150);
+                    F(cover, 2.5, 3, 7, 3);
+                    F(page, 3, 3.25, 2.75, 2.5); F(page, 6.25, 3.25, 2.75, 2.5);
+                    for (int i = 0; i < 3; i++) { F(line, 3.4, 3.75 + 0.6 * i, 2, 0.25); F(line, 6.6, 3.75 + 0.6 * i, 2, 0.25); }
+                    if (p.PropFrame % 40 < 6) F(page, 5.5, 2.75, 0.75, 3);
+                    break;
+                }
+            case PropCookie:
+                {
+                    Color c = Color.FromArgb(200, 144, 82), chip = Color.FromArgb(92, 56, 30);
+                    double cx = 9.5, cy = 2;
+                    int bite = p.PropFrame;
+                    if (bite == 0) { F(c, cx, cy, 2, 2); F(chip, cx + 0.5, cy + 0.5, 0.5, 0.5); F(chip, cx + 1.25, cy + 1.25, 0.5, 0.5); }
+                    else if (bite == 1) { F(c, cx + 0.75, cy, 1.25, 2); F(c, cx, cy + 0.75, 0.75, 1.25); F(chip, cx + 1.25, cy + 1.25, 0.5, 0.5); }
+                    else if (bite == 2) { F(c, cx + 0.75, cy + 0.75, 1.25, 1.25); F(chip, cx + 1.25, cy + 1.25, 0.5, 0.5); }
+                    break;
+                }
+            case PropMug:
+                {
+                    Color mug = Color.FromArgb(244, 242, 236), shade = Color.FromArgb(206, 202, 194), coffee = Color.FromArgb(110, 66, 40);
+                    double mx = 9.75, my = 1.5;
+                    F(mug, mx, my, 2, 2.25);
+                    F(shade, mx, my + 1.75, 2, 0.5);
+                    F(coffee, mx + 0.25, my, 1.5, 0.5);
+                    F(mug, mx + 2, my + 0.5, 0.5, 1.25);
+                    F(Color.FromArgb(217, 119, 87), mx + 0.75, my + 0.9, 0.5, 0.5);
+                    break;
+                }
+            case PropBalls:
+                {
+                    Color[] cs = { Color.FromArgb(232, 82, 96), Color.FromArgb(92, 164, 232), Color.FromArgb(120, 200, 110) };
+                    for (int i = 0; i < 3; i++)
+                    {
+                        double t = ((frame + i * 9) % 27) / 27.0 * Math.PI * 2;
+                        F(cs[i], 5.5 + 5 * Math.Cos(t), -2.5 - 2.5 * Math.Sin(t), 1, 1);
+                    }
+                    break;
+                }
+        }
+    }
+
+    /// Small icon (tray / window) with an optional status dot.
+    public static Icon MakeIcon(Skin sk, int acc, Color dot)
+    {
+        using (Bitmap b = new Bitmap(32, 32))
+        {
+            using (Graphics g = Graphics.FromImage(b))
+            {
+                g.Clear(Color.Transparent);
+                Pose p = new Pose(); p.Reset();
+                Draw(g, 4, acc == 0 ? 10 : 13, 2, p, sk, acc, 0);
+                if (dot != Color.Empty)
+                    using (SolidBrush db = new SolidBrush(dot))
+                    using (SolidBrush ob = new SolidBrush(Color.FromArgb(24, 22, 20)))
+                    {
+                        g.FillRectangle(ob, 20, 0, 12, 12);
+                        g.FillRectangle(db, 22, 2, 8, 8);
+                    }
+            }
+            return Icon.FromHandle(b.GetHicon());
+        }
+    }
+}
