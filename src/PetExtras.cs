@@ -106,7 +106,9 @@ partial class PetForm
         {
             Confetti(28);
             hopV = 1.6f * S;
-            Nudge(new[] { "ليفل " + after + "!", "صرت أقوى بفضلك ♥" }, IcoStar, Theme.Yellow, 220);
+            string opened = null;
+            for (int l = before + 1; l <= after; l++) { string u = UnlockedAt(l); if (u != null) opened = opened == null ? u : opened + "، " + u; }
+            Nudge(new[] { "ليفل " + after + "!", opened != null ? "فتحت: " + opened : "صرت أقوى بفضلك ♥" }, IcoStar, Theme.Yellow, opened != null ? 320 : 220);
             Chime("levelup");
             Balloon(Cfg.Name + " صار ليفل " + after, "صرت أقوى بفضلك ♥");
         }

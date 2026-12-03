@@ -11,9 +11,17 @@
 
 using System;
 using System.IO;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
+
+[assembly: AssemblyTitle("Clawd")]
+[assembly: AssemblyProduct("Clawd")]
+[assembly: AssemblyDescription("A pixel Claude Code desktop pet")]
+[assembly: AssemblyCompany("Clawd Pet")]
+[assembly: AssemblyVersion(Program.Version + ".0")]
+[assembly: AssemblyFileVersion(Program.Version + ".0")]
 
 static class Paths
 {
@@ -51,8 +59,9 @@ static class Program
     {
         string cmd = args.Length > 0 ? args[0].TrimStart('-', '/').ToLowerInvariant() : "";
         if (cmd == "hook") return Hook.Run(args);
-        if (cmd == "install" || (cmd == "" && Installer.IsSetupName())) return Installer.Install();
+        if (cmd == "install" || ((cmd == "" || cmd == "s" || cmd == "silent" || cmd == "quiet") && Installer.IsSetupName())) return Installer.Install();
         if (cmd == "uninstall") return Installer.Uninstall();
+        if (cmd == "make-icon") return Installer.WriteIcon(args.Length > 1 ? args[1] : "clawd.ico");
         if (cmd == "statusline") return Limits.RunStatusLine(Hook.ReadStdin(3000));
         if (cmd == "install-hooks") return HookInstaller.Install(Application.ExecutablePath) ? 0 : 1;
         if (cmd == "remove-hooks" || cmd == "uninstall-hooks") return HookInstaller.Remove() ? 0 : 1;
@@ -91,6 +100,7 @@ static class Program
         }
 
         try { SetProcessDPIAware(); } catch { }
+        Installer.Refresh();
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
         Application.ThreadException += (s, e) =>
         {

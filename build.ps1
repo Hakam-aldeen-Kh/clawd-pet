@@ -6,10 +6,19 @@ if (-not (Test-Path $csc)) { $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framewo
 
 $src = Get-ChildItem "$here\src\*.cs" | ForEach-Object { $_.FullName }
 $tmp = "$here\ClawdPet.new.exe"
-& $csc /nologo /target:winexe /optimize+ /codepage:65001 `
-    /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll `
-    "/out:$tmp" $src
-if ($LASTEXITCODE -ne 0) { throw "Build failed" }
+$ico = "$here\clawd.ico"
+function Compile($extra) {
+    & $csc /nologo /target:winexe /optimize+ /codepage:65001 `
+        /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll `
+        "/out:$tmp" @extra $src
+    if ($LASTEXITCODE -ne 0) { throw "Build failed" }
+}
+# the exe icon is drawn by the pet itself: build once, let it write clawd.ico, then build with it
+if (-not (Test-Path $ico)) {
+    Compile @()
+    Start-Process $tmp -ArgumentList 'make-icon', "`"$ico`"" -Wait
+}
+Compile @("/win32icon:$ico")
 
 # Claude Code hooks start ClawdPet.exe briefly all the time, so the file can be busy for a moment.
 for ($i = 0; $i -lt 40; $i++) {

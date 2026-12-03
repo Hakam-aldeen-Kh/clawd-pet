@@ -170,7 +170,17 @@ partial class PetForm
     public bool IsNight() { int h = DateTime.Now.Hour; return h >= 22 || h < 6; }
 
     /// The accessory actually drawn: a night cap at night when nothing else is worn.
-    public int EffAcc() { return Cfg.DayNight && Cfg.Accessory == 0 && IsNight() ? 7 : Cfg.Accessory; }
+    /// The accessory actually drawn: the chosen one, else a holiday or weather one, else a night cap at night.
+    public int EffAcc()
+    {
+        if (Cfg.Accessory != 0) return Cfg.Accessory;
+        string h = Cfg.Holidays ? HolidayNow() : null;
+        if (h == "ramadan") return Sprite.AccLantern;
+        if (h != null) return 1;
+        if (Cfg.Weather && weatherKind == "snow") return Sprite.AccBeanie;
+        if (Cfg.Weather && weatherKind == "sun" && weatherTemp >= 30) return 2;
+        return Cfg.DayNight && IsNight() ? 7 : 0;
+    }
 
     // ================================================================ platforms (window title bars)
 
@@ -228,8 +238,11 @@ partial class PetForm
         }
         if (r != platRect)
         {
-            px += r.Left - platRect.Left;   // ride along when the window moves
+            int dx = r.Left - platRect.Left, dy = r.Top - platRect.Top;
+            px += dx;   // ride along when the window moves
             platRect = r;
+            OnPlatformMoved(dx, dy);
+            if (!onPlatform) return;
             if (r.Top < wa.Top || r.Top > wa.Bottom - Theme.Px(40)) LeavePlatform(0);
         }
     }
@@ -448,6 +461,7 @@ partial class PetForm
                 }
             case Act.Coffee: actLen = 220; Think("قهوة الصبح…", 60); break;
             case Act.Ball: actLen = 900; break;
+            default: StartActFun(a); break;
         }
     }
 
@@ -561,7 +575,7 @@ partial class PetForm
                 }
 
             default:
-                if (actT >= actLen) ChooseNext();
+                RunActFun(blink, minX, maxX, ref allowOffscreen);
                 break;
         }
     }
@@ -572,7 +586,7 @@ partial class PetForm
         int acc = EffAcc();
         if (act != Act.Climb || climbSide == 0 || flying || dragging)
         {
-            Sprite.Draw(g, ox, oy, S, pose, Skins.All[Cfg.Skin], acc, frame);
+            Sprite.Draw(g, ox, oy, S, pose, Skins.At(Cfg.Skin, frame), acc, frame);
             return;
         }
         int accH = AccessoryHeight() / Math.Max(1, S);
@@ -581,7 +595,7 @@ partial class PetForm
             using (Graphics bg = Graphics.FromImage(b))
             {
                 bg.Clear(Color.Transparent);
-                Sprite.Draw(bg, 0, accH * S, S, pose, Skins.All[Cfg.Skin], acc, frame);
+                Sprite.Draw(bg, 0, accH * S, S, pose, Skins.At(Cfg.Skin, frame), acc, frame);
             }
             b.RotateFlip(climbSide > 0 ? RotateFlipType.Rotate270FlipNone : RotateFlipType.Rotate90FlipNone);
             int wall = climbSide > 0 ? (int)(wa.Right - px) - b.Width : (int)(wa.Left - px);
@@ -595,6 +609,7 @@ partial class PetForm
     bool FeatureMouseDown()
     {
         Point fp = FramePoint(Cursor.Position);
+        if (FunMouseDown(fp)) return true;
         if (cookieOn && CookieRect().Contains(fp)) { cookieDrag = true; Sfx("chirp"); return true; }
         if (ballOn && BallRect().Contains(fp))
         {
@@ -611,7 +626,7 @@ partial class PetForm
     bool FeatureMouseUp()
     {
         if (cookieDrag) { cookieDrag = false; cookieRest = 0; return true; }
-        return false;
+        return FunMouseUp();
     }
 
     /// A click on a speech bubble about a session jumps to that session.
@@ -702,6 +717,9 @@ partial class PetForm
             sb.AppendLine("act=" + act + " forced=" + forcedAct + " flying=" + flying + " dragging=" + dragging + " platform=" + onPlatform +
                           " climbSide=" + climbSide + " infoT=" + infoT + " hoverT=" + hoverT + " summaryT=" + summaryT + " visible=" + Visible +
                           " px=" + px + " py=" + py + " W=" + W + " H=" + H + " wa=" + wa);
+            sb.AppendLine("phase=" + phase + " actT=" + actT + " plane=" + planeOn + " plx=" + plx + " ply=" + ply + " friend=" + friendOn + "/" + fPhase +
+                          " snow=" + snowOn + " find=" + findItem + " weather=" + weatherKind + "/" + weatherTemp + " holiday=" + HolidayNow() +
+                          " thinking=" + ThinkingNow() + " err=" + errT + " busy=" + !float.IsNaN(busyAnchor) + " S=" + S + " K=" + K);
             foreach (Sess s in sessions) sb.AppendLine(s.Id + " " + s.State + " " + s.Project + " ticks=" + s.Ticks);
             File.WriteAllText(Path.Combine(Paths.Data, "dump.txt"), sb.ToString());
         }

@@ -19,29 +19,75 @@ static class Skins
         new Skin("ذهبي",   Color.FromArgb(234,188,72),  Color.FromArgb(194,146,40),  Color.FromArgb(52,36,10),   Color.FromArgb(255,248,220)),
         new Skin("شبح",    Color.FromArgb(226,229,236), Color.FromArgb(182,188,200), Color.FromArgb(58,60,82),   Color.FromArgb(255,255,255)),
         new Skin("ليلي",   Color.FromArgb(124,98,206),  Color.FromArgb(86,66,160),   Color.FromArgb(250,238,190),Color.FromArgb(255,255,255)),
+        new Skin("بطيخ",   Color.FromArgb(236,86,96),   Color.FromArgb(78,158,72),   Color.FromArgb(30,24,22),   Color.FromArgb(255,214,214)),
+        new Skin("قوس قزح", Color.FromArgb(236,96,96),  Color.FromArgb(190,70,70),   Color.FromArgb(28,24,22),   Color.FromArgb(255,255,255)),
+        new Skin("نيون",   Color.FromArgb(255,70,190),  Color.FromArgb(40,220,250),  Color.FromArgb(255,255,255),Color.FromArgb(40,220,250)),
     };
+
+    public const int Rainbow = 8, Neon = 9;
+
+    /// Level needed to wear each skin (the first ones are free).
+    public static readonly int[] Level = { 1, 1, 1, 1, 1, 1, 1, 5, 9, 13 };
+
+    /// The skin's colours at this frame: the rainbow one cycles through the hues, the neon one pulses.
+    public static Skin At(int i, int frame)
+    {
+        if (i < 0 || i >= All.Length) i = 0;
+        if (i == Rainbow)
+        {
+            double h = (frame * 4) % 360;
+            Skin b = All[i];
+            return new Skin(b.Name, Hsv(h, 0.55, 0.96), Hsv(h, 0.62, 0.74), b.Eye, b.Glint);
+        }
+        if (i == Neon)
+        {
+            double t = 0.78 + 0.22 * Math.Sin(frame * 0.16);
+            Skin b = All[i];
+            return new Skin(b.Name, Scale(b.Body, t), Scale(b.Shade, 1.2 - t * 0.4), b.Eye, b.Glint);
+        }
+        return All[i];
+    }
+
+    static Color Scale(Color c, double t)
+    {
+        Func<int, int> f = v => Math.Max(0, Math.Min(255, (int)(v * t)));
+        return Color.FromArgb(f(c.R), f(c.G), f(c.B));
+    }
+
+    public static Color Hsv(double h, double s, double v)
+    {
+        double c = v * s, x = c * (1 - Math.Abs((h / 60) % 2 - 1)), m = v - c, r = 0, g = 0, b = 0;
+        if (h < 60) { r = c; g = x; } else if (h < 120) { r = x; g = c; } else if (h < 180) { g = c; b = x; }
+        else if (h < 240) { g = x; b = c; } else if (h < 300) { r = x; b = c; } else { r = c; b = x; }
+        return Color.FromArgb((int)((r + m) * 255), (int)((g + m) * 255), (int)((b + m) * 255));
+    }
 }
 
 class Pose
 {
     public int Leg, ArmL, ArmR, Eyes, EyeDx, EyeDy, Mouth, BodyDx, Prop, PropFrame;
-    public bool Sit, Dangle, FaceLeft, FreeEyes;
+    public bool Sit, Dangle, FaceLeft, FreeEyes, Moving;
 
     public void Reset()
     {
         Leg = ArmL = ArmR = Eyes = EyeDx = EyeDy = Mouth = BodyDx = Prop = PropFrame = 0;
-        Sit = Dangle = FaceLeft = false;
+        Sit = Dangle = FaceLeft = Moving = false;
         FreeEyes = true;
     }
 }
 
 static class Sprite
 {
-    public static readonly string[] AccessoryNames = { "بلا", "قبعة", "نظارات", "تاج", "سماعات", "فيونكة", "كاب", "طاقية نوم" };
+    public static readonly string[] AccessoryNames = { "بلا", "قبعة", "نظارات", "تاج", "سماعات", "فيونكة", "كاب", "طاقية نوم", "شنب", "سكارف", "عباية", "فانوس", "طاقية صوف" };
+    /// Level needed to wear each accessory.
+    public static readonly int[] AccessoryLevel = { 1, 1, 1, 1, 1, 1, 1, 1, 7, 11, 15, 1, 1 };
+    /// How far each accessory reaches above the head, in cells.
+    public static readonly int[] AccessoryTop = { 0, 4, 0, 2, 1, 2, 2, 4, 0, 0, 0, 4, 3 };
+    public const int AccMustache = 8, AccScarf = 9, AccCape = 10, AccLantern = 11, AccBeanie = 12;
 
     public const int EyeOpen = 0, EyeClosed = 1, EyeHappy = 2, EyeDizzy = 3, EyeSad = 4, EyeHeart = 5, EyeWide = 6;
     public const int MouthNone = 0, MouthO = 1, MouthSmile = 2, MouthSmall = 3;
-    public const int PropNone = 0, PropLaptop = 1, PropBook = 2, PropCookie = 3, PropBalls = 4, PropMug = 5;
+    public const int PropNone = 0, PropLaptop = 1, PropBook = 2, PropCookie = 3, PropBalls = 4, PropMug = 5, PropPlane = 6, PropUmbrella = 7;
 
     static Graphics G;
     static float X0, Y0;
@@ -62,6 +108,8 @@ static class Sprite
         G = g; S = cell;
         X0 = ox + p.BodyDx * cell;
         Y0 = oy + (p.Sit ? 2 * cell : 0) - (p.Dangle ? cell : 0);
+
+        if (acc == AccCape) DrawCape(p, frame);
 
         // legs
         if (!p.Sit)
@@ -94,7 +142,7 @@ static class Sprite
             case MouthSmall: F(sk.Eye, 5.5, 3.5, 1, 0.75); break;
         }
 
-        DrawAccessory(sk, acc, p, e1, e2);
+        DrawAccessory(sk, acc, p, e1, e2, frame);
         DrawProp(sk, p, frame);
     }
 
@@ -136,7 +184,7 @@ static class Sprite
         }
     }
 
-    static void DrawAccessory(Skin sk, int acc, Pose p, int e1, int e2)
+    static void DrawAccessory(Skin sk, int acc, Pose p, int e1, int e2, int frame)
     {
         switch (acc)
         {
@@ -186,6 +234,56 @@ static class Sprite
                     F(Color.White, 5.75, -1.5, 0.5, 0.5);
                     break;
                 }
+            case AccMustache:
+                {
+                    Color m = Color.FromArgb(70, 44, 30);
+                    // a thick handlebar under the eyes, curling up at both ends
+                    F(m, 4.25, 3, 3.5, 0.75);
+                    F(m, 5.5, 2.75, 1, 0.25);
+                    F(m, 3.5, 2.75, 0.75, 0.75); F(m, 7.75, 2.75, 0.75, 0.75);
+                    F(m, 3, 2.25, 0.5, 0.75); F(m, 8.5, 2.25, 0.5, 0.75);
+                    break;
+                }
+            case AccScarf:
+                {
+                    Color a = Color.FromArgb(222, 70, 74), b = Color.FromArgb(250, 236, 220);
+                    F(a, 2, 4.25, 8, 0.75);
+                    for (int i = 0; i < 4; i++) F(b, 2.5 + i * 2, 4.25, 0.5, 0.75);
+                    if (p.Moving || p.Dangle)
+                    {
+                        double fl = (frame / 3) % 2 * 0.5;
+                        if (p.FaceLeft) { F(a, 10, 4 + fl, 2.25, 0.5); F(b, 11.5, 4 + fl, 0.5, 0.5); }
+                        else { F(a, -0.25, 4 + fl, 2.25, 0.5); F(b, 0, 4 + fl, 0.5, 0.5); }
+                    }
+                    else { F(a, 8, 5, 0.75, 2); F(b, 8, 6.5, 0.75, 0.5); }
+                    break;
+                }
+            case AccCape: // the cape itself is drawn behind the body; this is its golden clasp
+                F(Color.FromArgb(246, 198, 64), 5.75, 4.5, 0.5, 0.5);
+                break;
+            case AccLantern: // Ramadan lantern floating by the head, with a flickering light
+                {
+                    Color gd = Color.FromArgb(214, 162, 46), dk = Color.FromArgb(150, 104, 30);
+                    Color glow = (frame / 4) % 3 == 0 ? Color.FromArgb(255, 236, 150) : Color.FromArgb(255, 206, 90);
+                    double lx = p.FaceLeft ? -2.5 : 10.5;
+                    F(dk, lx + 0.85, -4.5, 0.3, 0.75);
+                    F(gd, lx + 0.25, -3.75, 1.5, 0.5);
+                    F(gd, lx, -3.25, 2, 0.5);
+                    F(glow, lx, -2.75, 2, 2.25);
+                    F(gd, lx + 0.85, -2.75, 0.3, 2.25);
+                    F(gd, lx, -0.5, 2, 0.5);
+                    F(dk, lx + 0.5, 0, 1, 0.5);
+                    break;
+                }
+            case AccBeanie:
+                {
+                    Color c = Color.FromArgb(70, 140, 110), w = Color.FromArgb(246, 244, 236);
+                    F(c, 3, -1.75, 6, 1); F(c, 4, -2.25, 4, 0.5);
+                    F(w, 2.5, -0.75, 7, 0.75);
+                    F(w, 3.5, -1.5, 0.5, 0.5); F(w, 5.5, -1.5, 0.5, 0.5); F(w, 7.5, -1.5, 0.5, 0.5);
+                    F(w, 5.5, -3, 1, 0.75);
+                    break;
+                }
             case 7: // night cap, drooping to the side with a pom-pom
                 {
                     Color c = Color.FromArgb(84, 104, 196), d = Color.FromArgb(62, 78, 160), w = Color.FromArgb(246, 246, 250);
@@ -197,6 +295,23 @@ static class Sprite
                     F(w, 10, -2.25, 1.25, 1.25);
                     break;
                 }
+        }
+    }
+
+    /// A red cape behind the body; it streams out behind while walking.
+    static void DrawCape(Pose p, int frame)
+    {
+        Color c = Color.FromArgb(214, 52, 64), d = Color.FromArgb(160, 32, 46);
+        if (p.Moving || p.Dangle)
+        {
+            double fl = (frame / 3) % 2 * 0.5;
+            if (p.FaceLeft) { F(c, 9.5, 0.75, 2.5 + fl, 4.5); F(d, 11.5 + fl, 1.25, 0.75, 3.75); }
+            else { F(c, 0 - fl, 0.75, 2.5 + fl, 4.5); F(d, -0.25 - fl, 1.25, 0.75, 3.75); }
+        }
+        else if (!p.Sit)
+        {
+            F(c, 1.75, 1, 8.5, 6.5);
+            F(d, 1.75, 7.25, 8.5, 0.25);
         }
     }
 
@@ -243,6 +358,26 @@ static class Sprite
                     F(coffee, mx + 0.25, my, 1.5, 0.5);
                     F(mug, mx + 2, my + 0.5, 0.5, 1.25);
                     F(Color.FromArgb(217, 119, 87), mx + 0.75, my + 0.9, 0.5, 0.5);
+                    break;
+                }
+            case PropPlane: // folding a paper plane
+                {
+                    Color w = Color.FromArgb(250, 250, 246), sh = Color.FromArgb(196, 200, 210);
+                    int st = Math.Min(2, p.PropFrame);
+                    if (st == 0) { F(w, 3.5, 3, 5, 3); F(sh, 3.5, 5.75, 5, 0.25); }
+                    else if (st == 1) { F(w, 4, 3, 4, 2.5); F(sh, 5.75, 3, 0.5, 2.5); }
+                    else { F(w, 3.5, 3.75, 5, 1); F(w, 4.5, 3.25, 3, 0.5); F(sh, 3.5, 4.5, 5, 0.25); }
+                    break;
+                }
+            case PropUmbrella:
+                {
+                    Color a = Color.FromArgb(66, 128, 220), b = Color.FromArgb(250, 210, 70), pole = Color.FromArgb(70, 66, 70);
+                    F(pole, 10.75, -3, 0.35, 7);
+                    F(pole, 10.25, 3.75, 0.5, 0.35);
+                    for (int i = 0; i < 6; i++) F(i % 2 == 0 ? a : b, 0.5 + i * 2, -3.25, 2, 1);
+                    F(a, 1.5, -4, 9, 0.75);
+                    F(b, 4, -4.5, 4, 0.5);
+                    F(pole, 5.75, -5, 0.5, 0.5);
                     break;
                 }
             case PropBalls:

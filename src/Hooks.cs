@@ -19,6 +19,7 @@ class Sess
     public string Transcript = "", Tool = "", Question = "";
     public string Agents = "";   // ids of running subagents, comma separated
     public string Perm = "";     // pending permission request: "nonce|summary"
+    public string Err = "";      // last failed tool: "ticks|tool"
     public int AgentCount { get { return Agents == "" ? 0 : Agents.Split(',').Length; } }
     public string Window = "";   // "hwnd|processName" of the window hosting the session (terminal, editor or Claude app)   // Question: "count|text\x1fopt1\x1fopt2"
 
@@ -74,6 +75,7 @@ class Sess
             s.Window = l.Length > 8 ? l[8] : "";
             s.Agents = l.Length > 9 ? l[9].Trim() : "";
             s.Perm = l.Length > 10 ? l[10] : "";
+            s.Err = l.Length > 11 ? l[11] : "";
             return s;
         }
         catch { return null; }
@@ -90,7 +92,7 @@ class Sess
         File.WriteAllText(tmp, State + "\n" + Ticks.ToString(CultureInfo.InvariantCulture) + "\n" +
             Since.ToString(CultureInfo.InvariantCulture) + "\n" + (Cwd ?? "").Replace("\n", " ") + "\n" +
             Clean(Detail) + "\n" + Clean(Transcript) + "\n" + Clean(Tool) + "\n" + Clean(Question) + "\n" + Clean(Window) + "\n" +
-            Clean(Agents) + "\n" + Clean(Perm) + "\n", new UTF8Encoding(false));
+            Clean(Agents) + "\n" + Clean(Perm) + "\n" + Clean(Err) + "\n", new UTF8Encoding(false));
         // Hooks of one session run in parallel (PreToolUse / PostToolUse of parallel tools) and the pet reads
         // the file at the same time, so replace it atomically and retry while it is busy.
         // (Delete + Move lost updates here and left *.tmp files behind.)
@@ -221,7 +223,7 @@ static class Hook
                 return 0;
             }
 
-            string state = null, detail = "", toolSum = null, question = null;
+            string state = null, detail = "", toolSum = null, question = null, err = null;
             string tool = Str(d, "tool_name");
             Dictionary<string, object> ti = null;
             if (d != null && d.ContainsKey("tool_input")) ti = d["tool_input"] as Dictionary<string, object>;
@@ -263,7 +265,13 @@ static class Hook
                     toolSum = Summarize(tool, ti);
                     break;
                 case "PostToolUse":
-                    state = "working"; detail = tool; question = ""; break;
+                    // the tool is finished: until the next one starts, Claude is thinking
+                    state = "working"; detail = ""; question = ""; break;
+                case "PostToolUseFailure":
+                    state = "working"; detail = ""; question = "";
+                    if (Str(d, "is_interrupt").ToLowerInvariant() != "true")
+                        err = DateTime.UtcNow.Ticks.ToString(CultureInfo.InvariantCulture) + "|" + (tool.StartsWith("mcp__") ? tool.Substring(tool.LastIndexOf("__") + 2) : tool);
+                    break;
                 case "Stop":
                     state = "done"; question = ""; break;
                 case "Notification":
@@ -283,7 +291,7 @@ static class Hook
             // orders the events: one that was started before the saved state is stale and is dropped
             // (a late PostToolUse must not turn a finished session back to "working").
             long now = StartTicks();
-            Locked(sid, () => Write(file, d, ev, now, state, detail, toolSum, question));
+            Locked(sid, () => Write(file, d, ev, now, state, detail, toolSum, question, err));
         }
         catch { }
         return 0;
@@ -323,7 +331,7 @@ static class Hook
         catch { return DateTime.UtcNow.Ticks; }
     }
 
-    static void Write(string file, Dictionary<string, object> d, string ev, long now, string state, string detail, string toolSum, string question)
+    static void Write(string file, Dictionary<string, object> d, string ev, long now, string state, string detail, string toolSum, string question, string err)
     {
         {
             Sess prev = File.Exists(file) ? Sess.Load(file) : null;
@@ -340,6 +348,7 @@ static class Hook
             s.Question = question ?? (prev != null ? prev.Question : "");
             s.Window = prev != null ? prev.Window : "";
             s.Agents = prev != null && ev != "SessionStart" ? prev.Agents : "";
+            s.Err = err ?? (prev != null ? prev.Err : "");
             // A permission request waiting for the pet stays open (and the session stays "waiting") through the
             // tool events of parallel calls and the Notification about it; a new turn, Stop or a new session ends it.
             s.Perm = "";
@@ -360,7 +369,7 @@ static class Hook
 
 static class HookInstaller
 {
-    static readonly string[] Events = { "SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Notification", "Stop",
+    static readonly string[] Events = { "SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Notification", "Stop",
                                         "SubagentStart", "SubagentStop", "SessionEnd" };
 
     static Dictionary<string, object> LoadSettings(out string raw)
@@ -442,7 +451,7 @@ static class HookInstaller
                 h["command"] = command;
                 h["timeout"] = ev == "PermissionRequest" ? Config.ApproveSeconds[cfg.ApproveWait] + 15 : 10;
                 Dictionary<string, object> group = new Dictionary<string, object>();
-                if (ev == "PreToolUse" || ev == "PostToolUse" || ev == "PermissionRequest") group["matcher"] = "*";
+                if (ev == "PreToolUse" || ev == "PostToolUse" || ev == "PostToolUseFailure" || ev == "PermissionRequest") group["matcher"] = "*";
                 group["hooks"] = new ArrayList { h };
                 ArrayList arr = hooks.ContainsKey(ev) ? hooks[ev] as ArrayList : null;
                 if (arr == null) { arr = new ArrayList(); hooks[ev] = arr; }

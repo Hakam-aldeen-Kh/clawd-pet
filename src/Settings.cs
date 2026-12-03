@@ -86,7 +86,14 @@ class ActionCard : UiControl
 class TextRow : UiControl
 {
     public readonly TextBox Box;
-    public string Title;
+    public string Title, Hint;
+
+    protected override void OnEnabledChanged(EventArgs e)
+    {
+        base.OnEnabledChanged(e);
+        Box.BackColor = Enabled ? Theme.CardHover : Theme.Card;
+        Invalidate();
+    }
 
     public TextRow(string title, string value)
     {
@@ -116,8 +123,16 @@ class TextRow : UiControl
         Prep(g);
         g.Clear(BackColor);
         Theme.Fill(g, Theme.Card, new Rectangle(0, 0, Width - 1, Height - 1), Theme.Px(12));
-        Theme.Fill(g, Theme.CardHover, new Rectangle(Theme.Px(12), Theme.Px(8), Width / 2, Height - Theme.Px(16)), Theme.Px(8));
-        Theme.Text(g, Title, Theme.Font(10f, false), new Rectangle(Width / 2 + Theme.Px(20), 0, Width / 2 - Theme.Px(36), Height), Theme.Fg, 0, false);
+        Theme.Fill(g, Enabled ? Theme.CardHover : Theme.Card, new Rectangle(Theme.Px(12), Theme.Px(8), Width / 2, Height - Theme.Px(16)), Theme.Px(8));
+        if (!Enabled) Theme.Stroke(g, Theme.Border, new RectangleF(Theme.Px(12), Theme.Px(8), Width / 2, Height - Theme.Px(16)), Theme.Px(8), 1);
+        Color fg = Enabled ? Theme.Fg : Theme.Sub;
+        Rectangle tr = new Rectangle(Width / 2 + Theme.Px(20), 0, Width / 2 - Theme.Px(36), Height);
+        if (Hint == null) Theme.Text(g, Title, Theme.Font(10f, false), tr, fg, 0, false);
+        else
+        {
+            Theme.Text(g, Title, Theme.Font(10f, false), new Rectangle(tr.X, Theme.Px(6), tr.Width, Theme.Px(22)), fg, 0, false);
+            Theme.Text(g, Hint, Theme.Font(8.5f, false), new Rectangle(tr.X, Theme.Px(27), tr.Width, Theme.Px(18)), Theme.Sub, 0, false);
+        }
     }
 }
 
@@ -209,6 +224,7 @@ class SettingsForm : Form
         pages.Add(BuildStats());
         pages.Add(BuildWeek());
         pages.Add(BuildSounds());
+        pages.Add(BuildCollection());
         foreach (Panel pg in pages) Viewport(pg).Fit();
         Select(0);
 
@@ -257,18 +273,19 @@ class SettingsForm : Form
             sideInfo.Invalidate();
         });
 
-        string[] names = { "عام", "الشكل", "الحركات", "حالة Claude", "الاستهلاك", "تركيز", "حالته", "الأسبوع", "الأصوات" };
-        string[] glyphs = { "⚙", "✿", "✦", "✻", "▤", "◷", "♥", "▦", "♪" };
+        string[] names = { "عام", "الشكل", "الحركات", "حالة Claude", "الاستهلاك", "تركيز", "حالته", "الأسبوع", "الأصوات", "مجموعته" };
+        string[] glyphs = { "⚙", "✿", "✦", "✻", "▤", "◷", "♥", "▦", "♪", "❖" };
         int y = Theme.Px(224);
         for (int i = 0; i < names.Length; i++)
         {
             int idx = i;
             NavButton nb = new NavButton(names[i], glyphs[i]);
+            nb.Height = Theme.Px(38);
             nb.SetBounds(0, y, sideW, nb.Height);
             nb.Click += (s, e) => Select(idx);
             side.Controls.Add(nb);
             navs.Add(nb);
-            y += nb.Height + Theme.Px(2);
+            y += nb.Height + Theme.Px(1);
         }
 
         FlatButton quit = new FlatButton("إطفاء " + "Clawd", false);
@@ -416,10 +433,44 @@ class SettingsForm : Form
         bigPreview = Put(p, pv, x, ref y, w, Theme.Px(14));
         bigPreview.SkinIndex = cfg.Skin; bigPreview.Acc = cfg.Accessory;
 
-        SwatchRow skins = Put(p, new SwatchRow("اللون", cfg.Skin), x, ref y, w, Theme.Px(10));
-        SegmentRow acc = Put(p, new SegmentRow("إكسسوار", Sprite.AccessoryNames, cfg.Accessory), x, ref y, w, Theme.Px(14));
+        int level = cfg.Level();
+        SwatchRow skins = new SwatchRow("اللون", cfg.Skin);
+        skins.Level = level;
+        Put(p, skins, x, ref y, w, Theme.Px(10));
+        ChoiceGrid acc = new ChoiceGrid("إكسسوار", Sprite.AccessoryNames, Sprite.AccessoryLevel, cfg.Accessory);
+        acc.Level = level;
+        Put(p, acc, x, ref y, w, Theme.Px(6));
+        Put(p, new HintBox("الألوان والإكسسوارات المقفولة بتنفتح لما يكبر ليفله. هلق هو ليفل " + level + ".", 40), x, ref y, w, Theme.Px(14));
         TextRow name = Put(p, new TextRow("اسمه", cfg.Name), x, ref y, w, Theme.Px(10));
-        ToggleRow dn = Put(p, Toggle("ليل ونهار", "طاقية نوم بالليل (إذا ما في إكسسوار)، ونعسان أسرع", cfg.DayNight, v => cfg.DayNight = v), x, ref y, w, Theme.Px(10));
+        Grid(p, new Control[] {
+            Toggle("ليل ونهار", "طاقية نوم بالليل (إذا ما في إكسسوار)، ونعسان أسرع", cfg.DayNight, v => cfg.DayNight = v),
+            Toggle("لبس المناسبات", "فانوس برمضان، قبعة حفلة بالعيد ورأس السنة وعيد ميلاده", cfg.Holidays, v => cfg.Holidays = v),
+        }, x, ref y, w, Theme.Px(10));
+        y += Theme.Px(6);
+        Put(p, new SectionLabel("الطقس الحقيقي"), x, ref y, w, Theme.Px(6));
+        WeatherCard wcard = new WeatherCard(pet);
+        TextRow city = new TextRow("المدينة", cfg.WeatherCity);
+        ToggleRow wt = Put(p, Toggle("خليه يعرف الطقس", "شمسية لما تشتي، طاقية صوف بالتلج، ونضارة بالشوب", cfg.Weather, v =>
+        {
+            cfg.Weather = v; pet.RefreshWeather();
+            city.Enabled = v; city.Invalidate(); wcard.Invalidate();
+        }), x, ref y, w, Theme.Px(8));
+        Put(p, wcard, x, ref y, w, Theme.Px(8));
+        Put(p, city, x, ref y, w, Theme.Px(10));
+        city.Box.MaxLength = 40;
+        city.Hint = "فاضي = حسب الإنترنت · Enter ليطبّق";
+        city.Enabled = cfg.Weather;
+        WeatherCard.Cue(city.Box, "حسب الإنترنت");
+        Action applyCity = () =>
+        {
+            string c = city.Box.Text.Trim();
+            if (c == cfg.WeatherCity) return;
+            cfg.WeatherCity = c; Changed(); pet.ResetWeather(); wcard.Invalidate();
+        };
+        city.Box.Leave += (s, e) => applyCity();
+        city.Box.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; applyCity(); } };
+        wcard.RefreshClicked += () => pet.RefreshWeather();
+        refreshers.Add(wcard.Tick);
 
         Action sync = () =>
         {
@@ -438,6 +489,28 @@ class SettingsForm : Form
         return p;
     }
 
+    Panel BuildCollection()
+    {
+        int y, x, w;
+        Panel p = NewPage("مجموعته", "أغراض بيلاقيها وهو عم يتمشّى، كل كم ساعة شي", out y, out x, out w);
+        HintBox count = Put(p, new HintBox("", 40), x, ref y, w, Theme.Px(12));
+        CollectionGrid grid = Put(p, new CollectionGrid(cfg), x, ref y, w, Theme.Px(12));
+        FlatButton look = new FlatButton("روح دوّر على شي هلق", true);
+        look.Click += (s, e) => pet.Try(Act.Find);
+        Put(p, look, x, ref y, Theme.Px(220), 0);
+        string last = null;
+        refreshers.Add(() =>
+        {
+            if (cfg.Collection == last) return;
+            last = cfg.Collection;
+            int have = 0;
+            for (int i = 0; i < Collect.Count; i++) if (cfg.Found(i) > 0) have++;
+            count.Text = "لاقى " + have + " من " + Collect.Count + (have == Collect.Count ? " — كمّلها كلها!" : "");
+            grid.Invalidate();
+        });
+        return p;
+    }
+
     Panel BuildActions()
     {
         int y, x, w;
@@ -449,9 +522,14 @@ class SettingsForm : Form
             new[] { "run", "ركض" }, new[] { "chase", "يلحق الماوس" },
             new[] { "peek", "يتخبى ويطلّ" }, new[] { "hiccup", "حازوقة" },
             new[] { "windows", "يمشي على النوافذ" }, new[] { "climb", "يتسلّق الحيط" },
-            new[] { "coffee", "قهوة الصبح" },
+            new[] { "coffee", "قهوة الصبح" }, new[] { "plane", "طيارة ورق" },
+            new[] { "sneeze", "يعطس" }, new[] { "workout", "تمارين (وكل ساعة بيذكّرك)" },
+            new[] { "whistle", "يصفّر ويتمشّى" }, new[] { "pounce", "ينقض عالماوس" },
+            new[] { "slip", "يتزحلق عالنافذة لما تحرّكها" }, new[] { "friend", "صاحبه بيزوره" },
+            new[] { "collect", "بيلاقي أغراض لمجموعته" },
         };
-        Act[] acts = { Act.Dance, Act.Juggle, Act.Read, Act.Sleep, Act.Yawn, Act.Wave, Act.Run, Act.Chase, Act.Peek, Act.Hiccup, Act.ClimbWindow, Act.Climb, Act.Coffee };
+        Act[] acts = { Act.Dance, Act.Juggle, Act.Read, Act.Sleep, Act.Yawn, Act.Wave, Act.Run, Act.Chase, Act.Peek, Act.Hiccup, Act.ClimbWindow, Act.Climb, Act.Coffee,
+                       Act.Plane, Act.Sneeze, Act.Workout, Act.Whistle, Act.Pounce, Act.ClimbWindow, Act.Friend, Act.Find };
         List<Control> rows = new List<Control>();
         for (int i = 0; i < defs.Length; i++)
         {
@@ -466,7 +544,14 @@ class SettingsForm : Form
         Grid(p, rows.ToArray(), x, ref y, w, Theme.Px(10));
         y += Theme.Px(6);
         Put(p, new SectionLabel("كيف تلعب معه"), x, ref y, w, Theme.Px(6));
-        Put(p, new HintBox("اكبس عليه ليقفز · امسح فوقه بالماوس يمين وشمال لتداعبه · اسحبه وارميه (بيدوخ إذا ضربته قوي) · دبل كليك ليوريك حالته · مرّر الماوس فوقه لتشوف مزاجه.", 74), x, ref y, w, 0);
+        Put(p, new HintBox("اكبس عليه ليقفز · امسح فوقه بالماوس يمين وشمال لتداعبه · اسحبه وارميه (بيدوخ إذا ضربته قوي) · دبل كليك ليوريك حالته · مرّر الماوس فوقه لتشوف مزاجه.", 74), x, ref y, w, Theme.Px(10));
+        Put(p, new SectionLabel("ألعاب"), x, ref y, w, Theme.Px(6));
+        FlatButton snow = new FlatButton("ارميله كرة ثلج", false);
+        snow.Click += (s, e) => pet.StartSnowball();
+        FlatButton seek = new FlatButton("العب غمّيضة", false);
+        seek.Click += (s, e) => pet.Try(Act.Hide);
+        Grid(p, new Control[] { snow, seek }, x, ref y, w, Theme.Px(10));
+        Put(p, new HintBox("كرة الثلج: اسحبها وارميها عليه، بيتفاداها أو بيمسكها أو بتجي فيه. الغمّيضة: بيتخبى وبتطلع بس عيونه من تحت، لاقيه واكبس عليه قبل دقيقة.", 60), x, ref y, w, 0);
         return p;
     }
 
@@ -513,6 +598,12 @@ class SettingsForm : Form
             cfg.ApproveFromPet, v => { cfg.ApproveFromPet = v; rehook(); }), x, ref y, w, Theme.Px(8));
         SegmentRow aw = Put(p, new SegmentRow("مهلة الأزرار", new[] { "15 ثانية", "30 ثانية", "دقيقة" }, cfg.ApproveWait), x, ref y, w, Theme.Px(8));
         aw.Changed += (s, e) => { cfg.ApproveWait = aw.Selected; Changed(); rehook(); };
+        Grid(p, new Control[] {
+            Toggle("دولاب التفكير", "ترس فوق راسه لما Claude عم يفكّر", cfg.On("thinking"), v => cfg.Set("thinking", v)),
+            Toggle("يتفاعل مع الأخطاء", "بيطلع منه دخان لما أمر يفشل", cfg.On("errors"), v => cfg.Set("errors", v)),
+            Toggle("احتفال على قد الشغلة", "الشغل الطويل احتفال أكبر ورقصة", cfg.On("bigparty"), v => cfg.Set("bigparty", v)),
+            Toggle("يركض بين الكمبيوترات", "لما في ٣ جلسات أو أكتر شغّالين", cfg.On("busy"), v => cfg.Set("busy", v)),
+        }, x, ref y, w, Theme.Px(10));
         Put(p, Toggle("نبّهني قبل ما أوصل للحد", "لما حد الـ 5 ساعات أو الأسبوعي يقطع 80% و95%", cfg.LimitWarn, v => cfg.LimitWarn = v), x, ref y, w, Theme.Px(14));
 
         Grid(p, new Control[] {

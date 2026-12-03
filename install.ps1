@@ -24,6 +24,7 @@ if (-not $NoStartup) {
     Write-Host "Clawd will start with Windows (untick it from the tray menu any time)"
 }
 
+# Start Menu shortcut and the Settings > Apps entry are added by the pet itself on first start
 Start-Process $exe
 Write-Host "Clawd is running. Restart open Claude Code sessions so they pick up the hooks."
 

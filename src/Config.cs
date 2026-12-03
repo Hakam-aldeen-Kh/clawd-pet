@@ -59,6 +59,42 @@ class Config
     // updates from GitHub releases
     public bool UpdateCheck = true;
     public string UpdateRepo = "Hakam-aldeen-Kh/clawd-pet", UpdateSeen = "";
+    // holiday outfits and greetings; the pet's birthday is the day it was first run
+    public bool Holidays = true;
+    public string Born = "", HolidayDay = "";
+    // real weather (opt-in): asks wttr.in, for the city typed in settings or by IP when empty
+    public bool Weather;
+    public string WeatherCity = "";
+    // things it found: "item:count,..."
+    public string Collection = "";
+
+    public int Found(int item)
+    {
+        foreach (string part in (Collection ?? "").Split(','))
+        {
+            string[] kv = part.Split(':');
+            int k, n;
+            if (kv.Length == 2 && int.TryParse(kv[0], out k) && k == item && int.TryParse(kv[1], out n)) return n;
+        }
+        return 0;
+    }
+
+    public void AddFound(int item)
+    {
+        Dictionary<int, int> d = new Dictionary<int, int>();
+        foreach (string part in (Collection ?? "").Split(','))
+        {
+            string[] kv = part.Split(':');
+            int k, n;
+            if (kv.Length == 2 && int.TryParse(kv[0], out k) && int.TryParse(kv[1], out n)) d[k] = n;
+        }
+        int c;
+        d.TryGetValue(item, out c);
+        d[item] = c + 1;
+        List<string> parts = new List<string>();
+        foreach (KeyValuePair<int, int> kv in d) parts.Add(kv.Key + ":" + kv.Value);
+        Collection = string.Join(",", parts.ToArray());
+    }
 
     public static readonly int[] BreakMinutes = { 30, 45, 60, 90 };
     public static readonly int[] PomoMinutes = { 15, 25, 45, 50 };
@@ -125,8 +161,10 @@ class Config
         Config c = new Config();
         try
         {
-            if (!File.Exists(Paths.Config)) return c;
-            foreach (string line in File.ReadAllLines(Paths.Config, Encoding.UTF8))
+            string file = Paths.Config, bak = Paths.Config + ".bak";
+            if ((!File.Exists(file) || new FileInfo(file).Length == 0) && File.Exists(bak)) file = bak;
+            if (!File.Exists(file)) return c;
+            foreach (string line in File.ReadAllLines(file, Encoding.UTF8))
             {
                 int i = line.IndexOf('=');
                 if (i < 0) continue;
@@ -196,11 +234,24 @@ class Config
                     case "updatecheck": c.UpdateCheck = B(v); break;
                     case "updaterepo": if (v.Contains("/")) c.UpdateRepo = v.Trim(); break;
                     case "updateseen": c.UpdateSeen = v; break;
+                    case "holidays": c.Holidays = B(v); break;
+                    case "born": c.Born = v; break;
+                    case "holidayday": c.HolidayDay = v; break;
+                    case "weather": c.Weather = B(v); break;
+                    case "weathercity": c.WeatherCity = v; break;
+                    case "collection": c.Collection = v; break;
                     case "approvewait": c.ApproveWait = Math.Max(0, Math.Min(ApproveSeconds.Length - 1, n)); break;
                 }
             }
         }
         catch { }
+        if (c.Born == "")
+        {
+            // first seen now, or when its config was first written
+            DateTime born = DateTime.Now;
+            try { if (File.Exists(Paths.Config)) born = File.GetCreationTime(Paths.Config); } catch { }
+            c.Born = born.ToString("yyyy-MM-dd");
+        }
         c.RollDay();
         return c;
     }
@@ -273,7 +324,22 @@ class Config
             w("updaterepo", UpdateRepo ?? "");
             w("updateseen", UpdateSeen ?? "");
             w("approvewait", ApproveWait.ToString());
-            File.WriteAllText(Paths.Config, sb.ToString(), new UTF8Encoding(false));
+            w("holidays", B(Holidays));
+            w("born", Born ?? "");
+            w("holidayday", HolidayDay ?? "");
+            w("weather", B(Weather));
+            w("weathercity", (WeatherCity ?? "").Replace("\n", " "));
+            w("collection", Collection ?? "");
+            // write a temp file and swap it in, keeping the previous one as config.bak: a crash or a full
+            // disk mid-write never loses the pet's level and collection
+            string tmp = Paths.Config + ".tmp", bak = Paths.Config + ".bak";
+            File.WriteAllText(tmp, sb.ToString(), new UTF8Encoding(false));
+            if (File.Exists(Paths.Config))
+            {
+                try { File.Replace(tmp, Paths.Config, bak, true); }
+                catch { File.Copy(tmp, Paths.Config, true); File.Delete(tmp); }
+            }
+            else File.Move(tmp, Paths.Config);
         }
         catch { }
     }

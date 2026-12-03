@@ -10,12 +10,13 @@ using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-enum Act { Idle, Look, Walk, Run, Sit, Sleep, Yawn, Dance, Juggle, Read, Wave, Peek, Chase, Hiccup, Jump, Eat, Dizzy, Petted, ClimbWindow, JumpDown, Climb, Coffee, Ball }
+enum Act { Idle, Look, Walk, Run, Sit, Sleep, Yawn, Dance, Juggle, Read, Wave, Peek, Chase, Hiccup, Jump, Eat, Dizzy, Petted, ClimbWindow, JumpDown, Climb, Coffee, Ball,
+    Plane, Sneeze, Workout, Whistle, Pounce, Sulk, Hide, Friend, Find }
 
 class Particle
 {
     public float X, Y, VX, VY;
-    public int Life, MaxLife, Kind; // 0 confetti, 1 heart, 2 z, 3 !, 4 note, 5 dust, 7 crumb
+    public int Life, MaxLife, Kind; // 0 confetti, 1 heart, 2 z, 3 !, 4 note, 5 dust, 7 crumb, 8 steam, 9 rain, 10 snow
     public Color C;
 }
 
@@ -127,6 +128,7 @@ partial class PetForm : Form
         WatchSessions();
         ApplyHotkeys();
         StartUpdateChecks();
+        FunInit();
         SystemEvents.DisplaySettingsChanged += (s, e) => displaysChanged = true;
     }
 
@@ -356,6 +358,13 @@ partial class PetForm : Form
             Item("اطلع على النافذة", () => Try(onPlatform ? Act.JumpDown : Act.ClimbWindow)),
             Item("تسلّق الحيط", () => Try(Act.Climb)),
             Item("اشرب قهوة", () => Try(Act.Coffee)),
+            Item("اعمل طيارة ورق", () => Try(Act.Plane)),
+            Item("اعطس", () => Try(Act.Sneeze)),
+            Item("تمرّن", () => Try(Act.Workout)),
+            Item("صفّر وتمشّى", () => Try(Act.Whistle)),
+            Item("انقض عالماوس", () => Try(Act.Pounce)),
+            Item("نادي صاحبك", () => Try(Act.Friend)),
+            Item("دوّر على شي", () => Try(Act.Find)),
             Item("نام / فيق", () => Try(act == Act.Sleep ? Act.Idle : Act.Sleep)),
         });
         StyleDrop(acts);
@@ -380,6 +389,8 @@ partial class PetForm : Form
             new ToolStripSeparator(),
             Item("اعطيه كوكيز (اسحبها لعنده)", StartCookie),
             Item("ارميله طابة", StartBall),
+            Item("ارميله كرة ثلج", StartSnowball),
+            Item("العب غمّيضة", () => Try(Act.Hide)),
             Item("ملخص اليوم", ShowSummary),
             miPomo = Item("مؤقت تركيز", TogglePomo),
             miMute = Item("كتم الأصوات", () => { Cfg.Muted = !Cfg.Muted; Cfg.Touch(); }),
@@ -548,7 +559,7 @@ partial class PetForm : Form
             case Act.ClimbWindow: return "windows";
             case Act.Climb: return "climb";
             case Act.Coffee: return "coffee";
-            default: return null;
+            default: return FunKey(a);
         }
     }
 
@@ -571,6 +582,7 @@ partial class PetForm : Form
         }
 
         FeatureWeights(w);
+        FunWeights(w);
         Action<Act, double> mul = (a, f) => { if (w.ContainsKey(a)) w[a] *= f; };
         switch (m)
         {
@@ -698,7 +710,10 @@ partial class PetForm : Form
         if (what == "info") { infoT = 160; return; }
         if (what == "pomo" || what == "pomodoro") { TogglePomo(); return; }
         if (what == "dump") { DumpState(); return; }
-        if (what == "what") { ShowLatestTurnSummary(); return; }        if (what == "ball") { StartBall(); return; }
+        if (what == "what") { ShowLatestTurnSummary(); return; }
+        if (what == "ball") { StartBall(); return; }
+        if (what == "snowball") { StartSnowball(); return; }
+        if (what == "seek" || what == "hideseek") { Try(Act.Hide); return; }
         if (what == "cookie") { StartCookie(); return; }
         if (what == "summary") { ShowSummary(); return; }
         foreach (Act a in Enum.GetValues(typeof(Act)))
@@ -791,6 +806,7 @@ partial class PetForm : Form
                 else if (s.State == "working" && ps != "working") WakeUp();
             }
             seenState[s.Id] = s.State; seenTicks[s.Id] = s.Ticks; seenSince[s.Id] = s.Since;
+            CheckToolError(s);
         }
         // A conversation that is resumed gets a new session id, and the old one never sees a Stop.
         // If a newer session runs in the same folder, an older "working" one that went quiet is left over.
@@ -837,12 +853,13 @@ partial class PetForm : Form
         WakeUp();
         StartAct(Act.Idle);
         celebrateT = 75;
+        SizeParty(s);
         int[] holds = { 250, 750, int.MaxValue };
         doneT = holds[Cfg.DoneHold];
         string took = Elapsed(s.Since);
         doneLines = new[] { "خلصت!", s.Project + (Cfg.ShowElapsed ? "  ·  " + took : "") };
         hopV = 1.5f * S;
-        Confetti(30);
+        Confetti(bigParty ? 50 : celebrateT < 75 ? 10 : 30);
         Cfg.RollDay();
         Cfg.DoneToday++; Cfg.TotalDone++;
         UpdateStreak();
@@ -1057,6 +1074,7 @@ partial class PetForm : Form
                 pose.Eyes = blink ? Sprite.EyeClosed : Sprite.EyeWide;
                 if (hop == 0 && frame % 60 == 0) hopV = 1.0f * S;
             }
+            else if (wk > 0 && BusyWork()) { }
             else if (wk > 0)
             {
                 bool a = (frame / 3) % 2 == 0;
@@ -1070,12 +1088,15 @@ partial class PetForm : Form
                     pose.FreeEyes = false;
                 }
                 else { pose.ArmL = a ? 0 : 1; pose.ArmR = a ? 1 : 0; }
+                ThinkPose();
             }
             else
             {
                 RunAct(blink, minX, maxX, ref allowOffscreen);
             }
         }
+
+        FunOverlay(wk, wt);
 
         // eyes follow the mouse
         if (pose.FreeEyes && Cfg.EyesFollow && (pose.Eyes == Sprite.EyeOpen || pose.Eyes == Sprite.EyeWide))
@@ -1111,11 +1132,12 @@ partial class PetForm : Form
             p.X += p.VX; p.Y += p.VY;
             if (p.Kind == 0 || p.Kind == 7) p.VY += 0.04f * S;
             if (p.Kind == 8 && p.Life < 10 && rnd.Next(3) == 0) { particles.RemoveAt(i); continue; }
-            if (p.Kind == 4) p.X += (float)Math.Sin((p.MaxLife - p.Life) * 0.25) * 0.3f * S / 3f;
+            if (p.Kind == 4 || p.Kind == 10) p.X += (float)Math.Sin((p.MaxLife - p.Life) * 0.25) * 0.3f * S / 3f;
             if (--p.Life <= 0 || p.Y > H) particles.RemoveAt(i);
         }
 
         GamesTick();
+        FunTick();
 
         if (!dragging && !allowOffscreen && !flying)
         {
@@ -1421,8 +1443,7 @@ partial class PetForm : Form
 
     int AccessoryHeight()
     {
-        int[] h = { 0, 4, 0, 2, 1, 2, 2, 4 };
-        return h[EffAcc()] * S;
+        return Sprite.AccessoryTop[EffAcc()] * S;
     }
 
     int SpriteOx() { return (W - 12 * S) / 2; }
@@ -1430,8 +1451,8 @@ partial class PetForm : Form
 
     int HeadTop()
     {
-        int top = SpriteOy() + (pose.Sit ? 2 * S : 0) - (pose.Dangle ? S : 0) - AccessoryHeight();
-        if (pose.Prop == Sprite.PropBalls) top = Math.Min(top, SpriteOy() - 5 * S);
+        int top = SpriteOy() + HideSink() + (pose.Sit ? 2 * S : 0) - (pose.Dangle ? S : 0) - AccessoryHeight();
+        if (pose.Prop == Sprite.PropBalls || pose.Prop == Sprite.PropUmbrella) top = Math.Min(top, SpriteOy() - 5 * S);
         return top;
     }
 
@@ -1548,12 +1569,14 @@ partial class PetForm : Form
         g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.None;
 
         int ox = SpriteOx(), oy = SpriteOy();
-        DrawPetSprite(g, ox, oy);
+        DrawFunBack(g);
+        DrawPetSprite(g, ox, oy + HideSink());
         DrawParticles(g);
         DrawGames(g);
 
         int headTop = HeadTop();
         int cx = W / 2;
+        DrawFun(g, cx, headTop);
         if (act == Act.Dizzy && !flying && !dragging) DrawStars(g, cx, headTop);
 
         int wk = Count("working"), wt = Count("waiting");
@@ -1601,7 +1624,7 @@ partial class PetForm : Form
             DrawAsk(g, s, cx, bottom, wt);
             return;
         }
-        if (wk > 0)
+        if (wk > 0 && !(act == Act.Hide && phase == 1))   // the work bubble would give its hiding place away
         {
             Sess s = First("working");
             popupSessId = s.Id;
@@ -1708,6 +1731,8 @@ partial class PetForm : Form
                         break;
                     case 5: if (p.Life > 3) g.FillRectangle(b, x, y, c, c); break;
                     case 7: g.FillRectangle(b, x, y, Math.Max(1, c / 2), Math.Max(1, c / 2)); break;
+                    case 9: g.FillRectangle(b, x, y, Math.Max(1, c / 3), c * 2); break;
+                    case 10: g.FillRectangle(b, x, y, Math.Max(1, c / 2), Math.Max(1, c / 2)); break;
                     case 8: // steam
                         {
                             int sx = x + (int)(Math.Sin((p.MaxLife - p.Life) * 0.3) * c);

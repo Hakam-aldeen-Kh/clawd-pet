@@ -253,7 +253,9 @@ class SwatchRow : UiControl
     Rectangle[] sw = new Rectangle[0];
     public event EventHandler Changed;
 
+    public int Level = 999;
     public SwatchRow(string title, int selected) { Title = title; sel = selected; Height = Theme.Px(96); }
+    bool Locked(int i) { return Skins.Level[i] > Level; }
     public int Selected { get { return sel; } set { sel = value; Invalidate(); } }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -262,7 +264,8 @@ class SwatchRow : UiControl
         Prep(g);
         g.Clear(BackColor);
         Theme.Text(g, Title + "  ·  " + Skins.All[sel].Name, Theme.Font(10f, true), new Rectangle(0, 0, Width - Theme.Px(4), Theme.Px(26)), Theme.Fg, 0, false);
-        int n = Skins.All.Length, size = Theme.Px(52), gap = Theme.Px(10), top = Theme.Px(34);
+        int n = Skins.All.Length, gap = Theme.Px(8), top = Theme.Px(34);
+        int size = Math.Min(Theme.Px(52), (Width - 1 - (n - 1) * gap) / n);
         sw = new Rectangle[n];
         for (int i = 0; i < n; i++)
         {
@@ -277,8 +280,13 @@ class SwatchRow : UiControl
             int c = Math.Max(2, size / 14);
             int ox = r.X + (r.Width - 12 * c) / 2, oy = r.Y + (r.Height - 8 * c) / 2;
             Pose p = new Pose(); p.Reset();
-            Sprite.Draw(g, ox, oy, c, p, s, 0, 0);
+            Sprite.Draw(g, ox, oy, c, p, Skins.At(i, 40), 0, 0);
             g.SmoothingMode = SmoothingMode.AntiAlias;
+            if (Locked(i))
+            {
+                using (SolidBrush dim = new SolidBrush(Color.FromArgb(170, Theme.Card))) g.FillRectangle(dim, r);
+                Theme.Text(g, "ليفل " + Skins.Level[i], Theme.Font(8f, true), r, Theme.Fg, 1, false);
+            }
         }
     }
 
@@ -286,7 +294,7 @@ class SwatchRow : UiControl
     {
         base.OnMouseClick(e);
         for (int i = 0; i < sw.Length; i++)
-            if (sw[i].Contains(e.Location)) { sel = i; Invalidate(); if (Changed != null) Changed(this, EventArgs.Empty); }
+            if (sw[i].Contains(e.Location) && !Locked(i)) { sel = i; Invalidate(); if (Changed != null) Changed(this, EventArgs.Empty); }
     }
 }
 
@@ -419,11 +427,11 @@ class PetPreview : UiControl
         {
             case 0: p.Eyes = (frame % 50) < 3 ? Sprite.EyeClosed : Sprite.EyeOpen; p.EyeDx = ((frame / 20) % 3) - 1; break;
             case 1: p.ArmL = p.ArmR = -2; p.Eyes = Sprite.EyeHappy; p.Mouth = Sprite.MouthSmile; hop = (float)Math.Abs(Math.Sin(frame * 0.25)) * 3 * S; break;
-            case 2: { int ph = (frame / 4) % 4; p.Leg = ph == 1 ? 1 : ph == 3 ? 2 : 0; p.EyeDx = 1; p.BodyDx = 0; break; }
+            case 2: { int ph = (frame / 4) % 4; p.Leg = ph == 1 ? 1 : ph == 3 ? 2 : 0; p.EyeDx = 1; p.BodyDx = 0; p.Moving = true; break; }
             case 3: p.Prop = Sprite.PropBalls; p.ArmL = (frame / 5) % 2 == 0 ? -1 : 0; p.ArmR = (frame / 5) % 2 == 0 ? 0 : -1; p.EyeDy = -1; break;
         }
         int ox = (Width - 12 * S) / 2, oy = floorY - 8 * S - (int)hop;
-        Sprite.Draw(g, ox, oy, S, p, Skins.All[SkinIndex], Acc, frame);
+        Sprite.Draw(g, ox, oy, S, p, Skins.At(SkinIndex, frame), Acc, frame);
     }
 }
 
