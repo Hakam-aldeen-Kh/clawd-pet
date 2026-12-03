@@ -42,6 +42,23 @@ class Config
     public int BreakEvery = 2, PomoLen = 1, PomoBreak = 0;
     public int PomoPhase;          // 0 off, 1 focus, 2 break
     public long PomoEnd;           // UTC ticks
+    // where the pet lives: screen device name and x position across its working area (0..1)
+    public string Screen = "";
+    public double HomeX = 0.72;
+    // plan limit warnings already shown, "5h:<reset>" / "7d:<reset>" so each window warns once
+    public string LimitWarned = "";
+    public bool LimitWarn = true;
+    // answer Claude Code's permission requests from the bubble (opt-in)
+    public bool ApproveFromPet;
+    public int ApproveWait = 1;
+    public static readonly int[] ApproveSeconds = { 15, 30, 60 };
+    // all sounds off at once (the sound pack is kept for when they come back)
+    public bool Muted;
+    // Ctrl+Alt+C / Ctrl+Alt+H
+    public bool Hotkeys = true;
+    // updates from GitHub releases
+    public bool UpdateCheck = true;
+    public string UpdateRepo = "Hakam-aldeen-Kh/clawd-pet", UpdateSeen = "";
 
     public static readonly int[] BreakMinutes = { 30, 45, 60, 90 };
     public static readonly int[] PomoMinutes = { 15, 25, 45, 50 };
@@ -169,6 +186,17 @@ class Config
                     case "pomobreak": c.PomoBreak = Math.Max(0, Math.Min(PomoBreakMinutes.Length - 1, n)); break;
                     case "pomophase": c.PomoPhase = Math.Max(0, Math.Min(2, n)); break;
                     case "pomoend": { long l; if (long.TryParse(v, out l)) c.PomoEnd = l; break; }
+                    case "screen": c.Screen = v; break;
+                    case "homex": if (dd >= 0 && dd <= 1) c.HomeX = dd; break;
+                    case "limitwarned": c.LimitWarned = v; break;
+                    case "limitwarn": c.LimitWarn = B(v); break;
+                    case "approve": c.ApproveFromPet = B(v); break;
+                    case "muted": c.Muted = B(v); break;
+                    case "hotkeys": c.Hotkeys = B(v); break;
+                    case "updatecheck": c.UpdateCheck = B(v); break;
+                    case "updaterepo": if (v.Contains("/")) c.UpdateRepo = v.Trim(); break;
+                    case "updateseen": c.UpdateSeen = v; break;
+                    case "approvewait": c.ApproveWait = Math.Max(0, Math.Min(ApproveSeconds.Length - 1, n)); break;
                 }
             }
         }
@@ -234,6 +262,17 @@ class Config
             w("pomobreak", PomoBreak.ToString());
             w("pomophase", PomoPhase.ToString());
             w("pomoend", PomoEnd.ToString());
+            w("screen", Screen ?? "");
+            w("homex", HomeX.ToString("0.000", CultureInfo.InvariantCulture));
+            w("limitwarned", LimitWarned ?? "");
+            w("limitwarn", B(LimitWarn));
+            w("approve", B(ApproveFromPet));
+            w("muted", B(Muted));
+            w("hotkeys", B(Hotkeys));
+            w("updatecheck", B(UpdateCheck));
+            w("updaterepo", UpdateRepo ?? "");
+            w("updateseen", UpdateSeen ?? "");
+            w("approvewait", ApproveWait.ToString());
             File.WriteAllText(Paths.Config, sb.ToString(), new UTF8Encoding(false));
         }
         catch { }

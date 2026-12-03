@@ -209,7 +209,13 @@ class SettingsForm : Form
         pages.Add(BuildStats());
         pages.Add(BuildWeek());
         pages.Add(BuildSounds());
+        foreach (Panel pg in pages) Viewport(pg).Fit();
         Select(0);
+
+        // the wheel goes to the focused control, so the form routes it to the page under the mouse
+        wheel = new WheelFilter(this);
+        Application.AddMessageFilter(wheel);
+        FormClosed += (s, e) => Application.RemoveMessageFilter(wheel);
 
         refresh.Interval = 500;
         refresh.Tick += (s, e) => { foreach (Action a in refreshers) a(); };
@@ -279,19 +285,48 @@ class SettingsForm : Form
 
     public void SelectPage(int i) { if (i >= 0 && i < pages.Count) Select(i); }
 
+    static ScrollPage Viewport(Panel page) { return (ScrollPage)page.Parent; }
+
+    WheelFilter wheel;
+
+    class WheelFilter : IMessageFilter
+    {
+        readonly SettingsForm f;
+        public WheelFilter(SettingsForm f) { this.f = f; }
+        public bool PreFilterMessage(ref Message m) { return m.Msg == 0x020A && f.Wheel(m); }
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point p);
+
+    bool Wheel(Message m)
+    {
+        if (IsDisposed || !Visible) return false;
+        Control under = Control.FromChildHandle(WindowFromPoint(Cursor.Position));
+        if (under == null || under.FindForm() != this) return false;
+        foreach (Panel pg in pages)
+        {
+            ScrollPage sp = Viewport(pg);
+            if (!sp.Visible || !sp.RectangleToScreen(sp.ClientRectangle).Contains(Cursor.Position)) continue;
+            int delta = (short)((m.WParam.ToInt64() >> 16) & 0xFFFF);
+            sp.ScrollBy(-delta * Theme.Px(70) / 120);
+            return true;
+        }
+        return false;
+    }
+
     void Select(int i)
     {
-        for (int k = 0; k < pages.Count; k++) pages[k].Visible = k == i;
+        for (int k = 0; k < pages.Count; k++) Viewport(pages[k]).Visible = k == i;
+        Viewport(pages[i]).Fit();
         for (int k = 0; k < navs.Count; k++) { navs[k].Selected = k == i; navs[k].Invalidate(); }
     }
 
     Panel NewPage(string title, string sub, out int y, out int x, out int w)
     {
-        Panel p = new Panel();
-        p.BackColor = Theme.Bg;
-        p.SetBounds(0, 0, contentW, ClientSize.Height);
-        p.Visible = false;
-        Controls.Add(p);
+        ScrollPage sp = new ScrollPage(contentW, ClientSize.Height);
+        sp.Visible = false;
+        Controls.Add(sp);
+        Panel p = sp.Content;
         x = Theme.Px(30); w = contentW - 2 * x; y = Theme.Px(24);
         PageHeader h = new PageHeader(title, sub);
         h.SetBounds(x, y, w, h.Height);
@@ -365,6 +400,8 @@ class SettingsForm : Form
             Toggle("بيختفي بالشاشة الكاملة", "وقت الفيديو والألعاب", cfg.HideFullscreen, v => cfg.HideFullscreen = v),
             startup,
             Toggle("أفكار وفقاعات", "بيحكي شي صغير كل فترة", cfg.On("thoughts"), v => cfg.Set("thoughts", v)),
+            Toggle("اختصارات الكيبورد", "Ctrl+Alt+C روح عالجلسة · Ctrl+Alt+H خبّي/رجّع", cfg.Hotkeys, v => { cfg.Hotkeys = v; pet.ApplyHotkeys(); }),
+            Toggle("شيّك على التحديثات", "من GitHub كل 6 ساعات · النسخة " + Program.Version, cfg.UpdateCheck, v => cfg.UpdateCheck = v),
         }, x, ref y, w, gap);
         return p;
     }
@@ -469,6 +506,15 @@ class SettingsForm : Form
         SegmentRow dh = Put(p, new SegmentRow("فقاعة «خلصت» بتضل", new[] { "10 ثواني", "30 ثانية", "لحتى اكبس عليها" }, cfg.DoneHold), x, ref y, w, Theme.Px(14));
         dh.Changed += (s, e) => { cfg.DoneHold = dh.Selected; Changed(); };
 
+        // answering permissions from the bubble changes Claude Code's hooks, so they are written again
+        Action rehook = () => { cfg.Save(); if (pet.HooksInstalled()) HookInstaller.Install(Application.ExecutablePath); };
+        ToggleRow ap = Put(p, Toggle("جاوب من الفقاعة",
+            "اسمح / ارفض للأذونات، وخيارات أسئلة Claude كأزرار. إذا ما كبست، بيرجع يسألك بالترمينال بعد المهلة",
+            cfg.ApproveFromPet, v => { cfg.ApproveFromPet = v; rehook(); }), x, ref y, w, Theme.Px(8));
+        SegmentRow aw = Put(p, new SegmentRow("مهلة الأزرار", new[] { "15 ثانية", "30 ثانية", "دقيقة" }, cfg.ApproveWait), x, ref y, w, Theme.Px(8));
+        aw.Changed += (s, e) => { cfg.ApproveWait = aw.Selected; Changed(); rehook(); };
+        Put(p, Toggle("نبّهني قبل ما أوصل للحد", "لما حد الـ 5 ساعات أو الأسبوعي يقطع 80% و95%", cfg.LimitWarn, v => cfg.LimitWarn = v), x, ref y, w, Theme.Px(14));
+
         Grid(p, new Control[] {
             Toggle("صوت لما يخلص", null, cfg.SoundDone, v => cfg.SoundDone = v),
             Toggle("صوت لما يستنى موافقة", null, cfg.SoundWaiting, v => cfg.SoundWaiting = v),
@@ -487,7 +533,7 @@ class SettingsForm : Form
         clear.BringToFront();
         SessionList list = new SessionList();
         list.Source = pet.LiveSessions;
-        list.Height = ClientSize.Height - y - Theme.Px(24);
+        list.Height = Math.Max(Theme.Px(220), ClientSize.Height - y - Theme.Px(24));
         Put(p, list, x, ref y, w, 0);
         refreshers.Add(() => list.Invalidate());
         return p;
@@ -557,7 +603,7 @@ class SettingsForm : Form
         Put(p, new SectionLabel("حسب الموديل · اليوم"), x, ref y, w, Theme.Px(6));
         ModelList models = new ModelList();
         models.Source = () => Usage.Snap.ModelsToday;
-        models.Height = ClientSize.Height - y - Theme.Px(24);
+        models.Height = Math.Max(Theme.Px(180), ClientSize.Height - y - Theme.Px(24));
         Put(p, models, x, ref y, w, 0);
 
         refreshers.Add(() =>
@@ -581,6 +627,7 @@ class SettingsForm : Form
         pack.Changed += (s, e) => { cfg.SoundPack = pack.Selected; Changed(); };
         SegmentRow vol = Put(p, new SegmentRow("علوّ الصوت", new[] { "واطي", "وسط", "عالي" }, cfg.Volume), x, ref y, w, Theme.Px(14));
         vol.Changed += (s, e) => { cfg.Volume = vol.Selected; Changed(); global::Sfx.Play(cfg, "nudge"); };
+        Put(p, Toggle("كتم كل الأصوات", "بيسكت كل شي لحد ما ترجّعها (من هون أو من قائمة الأيقونة)", cfg.Muted, v => cfg.Muted = v), x, ref y, w, Theme.Px(10));
         Grid(p, new Control[] {
             Toggle("أصوات صغيرة للحركات", "كبسة، نطّة، أكل، طابة", cfg.SfxSmall, v => cfg.SfxSmall = v),
             Toggle("صوت لما يخلص", null, cfg.SoundDone, v => cfg.SoundDone = v),

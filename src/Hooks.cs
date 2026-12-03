@@ -17,6 +17,9 @@ class Sess
 {
     public string Id = "", State = "", Cwd = "", Detail = "";
     public string Transcript = "", Tool = "", Question = "";
+    public string Agents = "";   // ids of running subagents, comma separated
+    public string Perm = "";     // pending permission request: "nonce|summary"
+    public int AgentCount { get { return Agents == "" ? 0 : Agents.Split(',').Length; } }
     public string Window = "";   // "hwnd|processName" of the window hosting the session (terminal, editor or Claude app)   // Question: "count|text\x1fopt1\x1fopt2"
 
     public int QuestionCount
@@ -69,6 +72,8 @@ class Sess
             s.Tool = l.Length > 6 ? l[6] : "";
             s.Question = l.Length > 7 ? l[7] : "";
             s.Window = l.Length > 8 ? l[8] : "";
+            s.Agents = l.Length > 9 ? l[9].Trim() : "";
+            s.Perm = l.Length > 10 ? l[10] : "";
             return s;
         }
         catch { return null; }
@@ -76,19 +81,32 @@ class Sess
 
     static string Clean(string v) { return (v ?? "").Replace("\r", " ").Replace("\n", " "); }
 
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool MoveFileEx(string from, string to, int flags);
+
     public void Save(string file)
     {
         string tmp = file + "." + Process.GetCurrentProcess().Id + ".tmp";
         File.WriteAllText(tmp, State + "\n" + Ticks.ToString(CultureInfo.InvariantCulture) + "\n" +
             Since.ToString(CultureInfo.InvariantCulture) + "\n" + (Cwd ?? "").Replace("\n", " ") + "\n" +
-            Clean(Detail) + "\n" + Clean(Transcript) + "\n" + Clean(Tool) + "\n" + Clean(Question) + "\n" + Clean(Window) + "\n", new UTF8Encoding(false));
-        try { if (File.Exists(file)) File.Delete(file); } catch { }
-        File.Move(tmp, file);
+            Clean(Detail) + "\n" + Clean(Transcript) + "\n" + Clean(Tool) + "\n" + Clean(Question) + "\n" + Clean(Window) + "\n" +
+            Clean(Agents) + "\n" + Clean(Perm) + "\n", new UTF8Encoding(false));
+        // Hooks of one session run in parallel (PreToolUse / PostToolUse of parallel tools) and the pet reads
+        // the file at the same time, so replace it atomically and retry while it is busy.
+        // (Delete + Move lost updates here and left *.tmp files behind.)
+        for (int i = 0; ; i++)
+        {
+            if (MoveFileEx(tmp, file, 1 /* MOVEFILE_REPLACE_EXISTING */)) return;
+            if (i >= 40) { try { File.Delete(tmp); } catch { } return; }
+            Thread.Sleep(25);
+        }
     }
 }
 
 static class Hook
 {
+    internal static string Get(Dictionary<string, object> d, string k) { return Str(d, k); }
+
     static string Str(Dictionary<string, object> d, string k)
     {
         object v;
@@ -207,8 +225,32 @@ static class Hook
             string tool = Str(d, "tool_name");
             Dictionary<string, object> ti = null;
             if (d != null && d.ContainsKey("tool_input")) ti = d["tool_input"] as Dictionary<string, object>;
+            if (ev == "PreToolUse" && args.Length > 1 && args[1] == "ask")
+            {
+                // the extra AskUserQuestion hook (opt-in): answers the question from the pet's bubble
+                if (tool == "AskUserQuestion") Approve.Print(Approve.Ask(d, ti, sid, file, StartTicks()));
+                return 0;
+            }
+            if (ev == "PermissionRequest")
+            {
+                Approve.Print(Approve.Run(d, sid, file, tool, Summarize(tool, ti), StartTicks()));
+                return 0;
+            }
             switch (ev)
             {
+                case "SessionStart":
+                    // a new, resumed or cleared session shows up at once instead of after the first prompt;
+                    // compaction happens in the middle of work and changes nothing
+                    if (Str(d, "source") == "compact") return 0;
+                    state = "idle"; question = ""; toolSum = ""; break;
+                case "SubagentStart":
+                case "SubagentStop":
+                    {
+                        string aid = Str(d, "agent_id");
+                        if (aid == "") aid = Str(d, "agent_type");
+                        Locked(sid, () => UpdateAgents(file, aid.Replace(",", "_"), ev == "SubagentStart"));
+                        return 0;
+                    }
                 case "UserPromptSubmit":
                     state = "working"; question = ""; toolSum = ""; break;
                 case "PreToolUse":
@@ -236,8 +278,56 @@ static class Hook
                     return 0;
             }
 
+            // Hooks of one session can run at the same time (parallel tools) and finish in any order.
+            // A per-session lock makes read-modify-write safe, and the time Claude Code started this hook
+            // orders the events: one that was started before the saved state is stale and is dropped
+            // (a late PostToolUse must not turn a finished session back to "working").
+            long now = StartTicks();
+            Locked(sid, () => Write(file, d, ev, now, state, detail, toolSum, question));
+        }
+        catch { }
+        return 0;
+    }
+
+    internal static void Locked(string sid, Action a)
+    {
+        using (Mutex lk = new Mutex(false, "Local\\ClawdPet_Sess_" + sid))
+        {
+            bool held = false;
+            try { held = lk.WaitOne(5000); } catch (AbandonedMutexException) { held = true; }
+            try { a(); }
+            finally { if (held) lk.ReleaseMutex(); }
+        }
+    }
+
+    /// Running subagents are kept as a set of ids; they don't change the session's state or its order.
+    static void UpdateAgents(string file, string id, bool start)
+    {
+        if (id == "") return;
+        Sess s = File.Exists(file) ? Sess.Load(file) : null;
+        if (s == null)
+        {
+            if (!start) return;
+            s = new Sess { State = "working", Ticks = DateTime.UtcNow.Ticks, Since = DateTime.UtcNow.Ticks };
+        }
+        List<string> ids = new List<string>();
+        foreach (string x in s.Agents.Split(',')) if (x != "" && x != id) ids.Add(x);
+        if (start && ids.Count < 50) ids.Add(id);
+        s.Agents = string.Join(",", ids.ToArray());
+        s.Save(file);
+    }
+
+    static long StartTicks()
+    {
+        try { return Process.GetCurrentProcess().StartTime.ToUniversalTime().Ticks; }
+        catch { return DateTime.UtcNow.Ticks; }
+    }
+
+    static void Write(string file, Dictionary<string, object> d, string ev, long now, string state, string detail, string toolSum, string question)
+    {
+        {
             Sess prev = File.Exists(file) ? Sess.Load(file) : null;
-            long now = DateTime.UtcNow.Ticks;
+            if (prev != null && prev.Ticks > now) return;
             Sess s = new Sess();
             s.State = state;
             s.Ticks = now;
@@ -249,14 +339,20 @@ static class Hook
             s.Tool = toolSum ?? (prev != null ? prev.Tool : "");
             s.Question = question ?? (prev != null ? prev.Question : "");
             s.Window = prev != null ? prev.Window : "";
-            if (s.Window == "" || ev == "UserPromptSubmit") s.Window = WinFinder.HostWindow();
+            s.Agents = prev != null && ev != "SessionStart" ? prev.Agents : "";
+            // A permission request waiting for the pet stays open (and the session stays "waiting") through the
+            // tool events of parallel calls and the Notification about it; a new turn, Stop or a new session ends it.
+            s.Perm = "";
+            if (prev != null && prev.Perm != "" && ev != "UserPromptSubmit" && ev != "Stop" && ev != "SessionStart")
+            {
+                s.Perm = prev.Perm; s.State = "waiting"; s.Detail = prev.Detail; s.Tool = prev.Tool; s.Question = prev.Question;
+            }
+            if (s.Window == "" || ev == "UserPromptSubmit" || ev == "SessionStart") s.Window = WinFinder.HostWindow();
             bool continuing = prev != null && (prev.State == "working" || prev.State == "waiting");
             if (state == "working" && ev == "UserPromptSubmit") continuing = false;
             s.Since = continuing ? prev.Since : now;
             s.Save(file);
         }
-        catch { }
-        return 0;
     }
 }
 
@@ -264,7 +360,8 @@ static class Hook
 
 static class HookInstaller
 {
-    static readonly string[] Events = { "UserPromptSubmit", "PreToolUse", "PostToolUse", "Notification", "Stop", "SessionEnd" };
+    static readonly string[] Events = { "SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Notification", "Stop",
+                                        "SubagentStart", "SubagentStop", "SessionEnd" };
 
     static Dictionary<string, object> LoadSettings(out string raw)
     {
@@ -334,18 +431,34 @@ static class HookInstaller
             Strip(hooks);
 
             string command = "\"" + exePath.Replace('\\', '/') + "\" hook";
-            foreach (string ev in Events)
+            Config cfg = Config.Load();
+            List<string> events = new List<string>(Events);
+            // answering permissions from the pet is opt-in: only then does Claude Code wait for the pet
+            if (cfg.ApproveFromPet) events.Add("PermissionRequest");
+            foreach (string ev in events)
             {
                 Dictionary<string, object> h = new Dictionary<string, object>();
                 h["type"] = "command";
                 h["command"] = command;
-                h["timeout"] = 10;
+                h["timeout"] = ev == "PermissionRequest" ? Config.ApproveSeconds[cfg.ApproveWait] + 15 : 10;
                 Dictionary<string, object> group = new Dictionary<string, object>();
-                if (ev == "PreToolUse" || ev == "PostToolUse") group["matcher"] = "*";
+                if (ev == "PreToolUse" || ev == "PostToolUse" || ev == "PermissionRequest") group["matcher"] = "*";
                 group["hooks"] = new ArrayList { h };
                 ArrayList arr = hooks.ContainsKey(ev) ? hooks[ev] as ArrayList : null;
                 if (arr == null) { arr = new ArrayList(); hooks[ev] = arr; }
                 arr.Add(group);
+            }
+            if (cfg.ApproveFromPet)
+            {
+                // AskUserQuestion answered from the bubble: its own PreToolUse hook, which may wait for a click
+                Dictionary<string, object> h = new Dictionary<string, object>();
+                h["type"] = "command";
+                h["command"] = "\"" + exePath.Replace('\\', '/') + "\" hook ask";
+                h["timeout"] = Config.ApproveSeconds[cfg.ApproveWait] * 2 + 40;
+                Dictionary<string, object> group = new Dictionary<string, object>();
+                group["matcher"] = "AskUserQuestion";
+                group["hooks"] = new ArrayList { h };
+                ((ArrayList)hooks["PreToolUse"]).Add(group);
             }
             // status line: Claude Code hands it the plan limits; never replace someone else's status line
             if (!settings.ContainsKey("statusLine") || OursStatusLine(settings))

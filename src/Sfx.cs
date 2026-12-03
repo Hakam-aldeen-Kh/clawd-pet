@@ -21,6 +21,7 @@ static class Sfx
     {
         try
         {
+            if (c.Muted) return;
             if (c.SoundPack == 1)
             {
                 switch (name)

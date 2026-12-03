@@ -32,7 +32,7 @@ partial class PetForm : Form
     readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
     NotifyIcon tray;
     ContextMenuStrip menu;
-    ToolStripMenuItem miHeader, miShow, miPomo;
+    ToolStripMenuItem miHeader, miShow, miPomo, miMute;
     readonly List<ToolStripMenuItem> modeItems = new List<ToolStripMenuItem>();
     Icon icoIdle, icoWorking, icoWaiting, icoDone;
     SettingsForm settings;
@@ -90,8 +90,11 @@ partial class PetForm : Form
         BuildTray();
         ApplySize();
 
-        wa = Screen.PrimaryScreen.WorkingArea;
-        px = wa.Left + wa.Width * 0.72f - W / 2f;
+        // come back on the screen it was on last time (it may be gone: then the primary one)
+        Screen home = Screen.PrimaryScreen;
+        foreach (Screen sc in Screen.AllScreens) if (sc.DeviceName == Cfg.Screen) home = sc;
+        wa = home.WorkingArea;
+        px = wa.Left + wa.Width * (float)Cfg.HomeX - W / 2f;
         py = wa.Top - H / 2f;
         flying = true;
         SetBounds((int)px, (int)py, W, H);
@@ -112,18 +115,150 @@ partial class PetForm : Form
             while (true)
             {
                 int i;
-                try { i = WaitHandle.WaitAny(hs); } catch { return; }
-                try
-                {
-                    if (i == 0) { BeginInvoke((MethodInvoker)ExitApp); return; }
-                    if (i == 1) BeginInvoke((MethodInvoker)OpenSettings);
-                    else BeginInvoke((MethodInvoker)DoCommand);
-                }
-                catch { return; }
+                try { i = WaitHandle.WaitAny(hs); } catch { Thread.Sleep(1000); continue; }
+                if (i == 0) { Post(ExitApp); Thread.Sleep(3000); Environment.Exit(0); }
+                // one failed BeginInvoke used to end this thread for good, so quit / settings / do stopped working
+                if (i == 1) Post(OpenSettings); else Post(DoCommand);
             }
         });
         qt.IsBackground = true;
         qt.Start();
+        StartWatchdog();
+        WatchSessions();
+        ApplyHotkeys();
+        StartUpdateChecks();
+        SystemEvents.DisplaySettingsChanged += (s, e) => displaysChanged = true;
+    }
+
+    // ---------------------------------------------------------------- screens
+
+    Screen[] screens;
+    volatile bool displaysChanged;
+
+    Screen[] Screens()
+    {
+        if (screens == null) screens = Screen.AllScreens;
+        return screens;
+    }
+
+    /// A monitor was added, removed or rearranged: if the pet is now off every screen, drop it on the primary one.
+    void OnDisplaysChanged()
+    {
+        displaysChanged = false;
+        screens = null;
+        Point c = new Point((int)px + W / 2, (int)py + H - 2);
+        foreach (Screen sc in Screens()) if (sc.Bounds.Contains(c)) return;
+        wa = Screen.PrimaryScreen.WorkingArea;
+        px = wa.Left + wa.Width * 0.72f - W / 2f;
+        py = wa.Top - H / 2f;
+        vx = vy = 0;
+        flying = true;
+        onPlatform = false;
+        climbSide = 0;
+    }
+
+    // a hook wrote a session file: scan on the next step instead of waiting for the poll
+    volatile bool sessionsChanged;
+    FileSystemWatcher sessWatcher;
+
+    void WatchSessions()
+    {
+        try
+        {
+            Directory.CreateDirectory(Paths.Sessions);
+            sessWatcher = new FileSystemWatcher(Paths.Sessions, "*.txt");
+            sessWatcher.NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite;
+            FileSystemEventHandler h = (s, e) => sessionsChanged = true;
+            sessWatcher.Changed += h; sessWatcher.Created += h; sessWatcher.Deleted += h;
+            sessWatcher.Renamed += (s, e) => sessionsChanged = true;
+            sessWatcher.Error += (s, e) => { try { sessWatcher.EnableRaisingEvents = false; sessWatcher.EnableRaisingEvents = true; } catch { } };
+            sessWatcher.EnableRaisingEvents = true;
+        }
+        catch { }   // the 0.6 s poll still runs
+    }
+
+    /// BeginInvoke that never throws on the calling thread.
+    void Post(MethodInvoker m)
+    {
+        try { if (IsHandleCreated && !IsDisposed) BeginInvoke(m); } catch { }
+    }
+
+    // ---------------------------------------------------------------- watchdog
+    // The frame loop is what reads the session files. It was seen to stop for hours while the process lived on,
+    // so the pet stopped following Claude Code. A background thread watches its heartbeat: it logs where the UI
+    // thread is stuck, tries to kick the timer, and if the loop stays dead it restarts the pet.
+
+    volatile int beat = Environment.TickCount;
+
+    void Heartbeat() { beat = Environment.TickCount; }
+
+    void StartWatchdog()
+    {
+        Thread ui = Thread.CurrentThread;
+        Thread w = new Thread(() =>
+        {
+            bool logged = false;
+            int last = Environment.TickCount;
+            while (true)
+            {
+                Thread.Sleep(2000);
+                int now = Environment.TickCount;
+                // the machine slept: give the UI thread time to wake up as well
+                if (now - last > 10000) beat = now;
+                last = now;
+                int stall = now - beat;
+                if (stall < 8000) { logged = false; continue; }
+                if (!logged)
+                {
+                    logged = true;
+                    Log("frame loop stalled " + stall / 1000 + "s\n" + StackOf(ui));
+                    Post(() => { timer.Stop(); timer.Start(); });
+                }
+                if (stall > 30000)
+                {
+                    Log("frame loop still stalled after " + stall / 1000 + "s, restarting");
+                    Restart();
+                    return;
+                }
+            }
+        });
+        w.IsBackground = true;
+        w.Priority = ThreadPriority.AboveNormal;
+        w.Start();
+    }
+
+    static void Log(string msg)
+    {
+        try { Directory.CreateDirectory(Paths.Data); File.AppendAllText(Path.Combine(Paths.Data, "error.log"), DateTime.Now.ToString("s") + " " + msg + "\n\n"); } catch { }
+    }
+
+#pragma warning disable 618
+    static string StackOf(Thread t)
+    {
+        try
+        {
+            t.Suspend();
+            try { return new System.Diagnostics.StackTrace(t, false).ToString(); }
+            finally { t.Resume(); }
+        }
+        catch (Exception ex) { return "(no stack: " + ex.Message + ")"; }
+    }
+#pragma warning restore 618
+
+    void Restart()
+    {
+        try { tray.Visible = false; } catch { }
+        try
+        {
+            // CreateProcess, not ShellExecute: ShellExecute from this background (MTA) thread is
+            // asynchronous and is lost when the process exits right after
+            System.Diagnostics.ProcessStartInfo si = new System.Diagnostics.ProcessStartInfo(Application.ExecutablePath,
+                "restart " + System.Diagnostics.Process.GetCurrentProcess().Id);
+            si.UseShellExecute = false;
+            System.Diagnostics.Process.Start(si);
+        }
+        catch { }
+        Environment.Exit(3);
     }
 
     public void OpenSettingsSoon() { openSettingsSoon = true; }
@@ -143,6 +278,7 @@ partial class PetForm : Form
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
+        if (JustUpdated) Nudge(new[] { "تحدّثت لـ v" + Program.Version, "شكراً ♥" }, IcoStar, Theme.Accent, 220);
         if (Cfg.Hidden) Hide();
         if (openSettingsSoon) OpenSettings();
     }
@@ -246,13 +382,17 @@ partial class PetForm : Form
             Item("ارميله طابة", StartBall),
             Item("ملخص اليوم", ShowSummary),
             miPomo = Item("مؤقت تركيز", TogglePomo),
+            miMute = Item("كتم الأصوات", () => { Cfg.Muted = !Cfg.Muted; Cfg.Touch(); }),
             acts, modes,
+            miUpdate = Item("حدّث", StartUpdate),
             new ToolStripSeparator(),
             Item("إغلاق", ExitApp) });
         menu.Opening += (s, e) =>
         {
             miHeader.Text = Cfg.Name + " · " + Config.MoodName(CurrentMood());
             miShow.Text = Cfg.Hidden ? "إظهار" : "إخفاء";
+            miMute.Checked = Cfg.Muted;
+            miUpdate.Visible = pendingUpdate != null;
             miPomo.Text = PomoActive ? "وقّف مؤقت التركيز (" + PomoLeft() + ")" : "مؤقت تركيز " + Config.PomoMinutes[Cfg.PomoLen] + " دقيقة";
         };
 
@@ -261,7 +401,7 @@ partial class PetForm : Form
         tray.Text = Cfg.Name;
         tray.ContextMenuStrip = menu;
         tray.Visible = true;
-        tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) SetHidden(!Cfg.Hidden, true); };
+        tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) TrayToggle(); };
         tray.BalloonTipClicked += (s, e) => { if (Cfg.Hidden) SetHidden(false, true); };
     }
 
@@ -315,6 +455,7 @@ partial class PetForm : Form
     public void ExitApp()
     {
         timer.Stop();
+        try { UnregisterHotKey(Handle, HkJump); UnregisterHotKey(Handle, HkHide); } catch { }
         Cfg.Save();
         tray.Visible = false;
         tray.Dispose();
@@ -484,8 +625,20 @@ partial class PetForm : Form
 
     void Bounds(out float minX, out float maxX)
     {
-        minX = wa.Left - (W - 12 * S) / 2f;
-        maxX = wa.Right - (W + 12 * S) / 2f;
+        Rectangle area = wa;
+        if (!onPlatform)
+        {
+            // walk on to a neighbouring screen whose taskbar line is at the same height
+            foreach (Screen sc in Screens())
+            {
+                Rectangle o = sc.WorkingArea;
+                if (Math.Abs(o.Bottom - wa.Bottom) > 2) continue;
+                if (Math.Abs(o.Left - wa.Right) <= 2) area.Width = o.Right - area.Left;
+                if (Math.Abs(o.Right - wa.Left) <= 2) { area.Width = area.Right - o.Left; area.X = o.Left; }
+            }
+        }
+        minX = area.Left - (W - 12 * S) / 2f;
+        maxX = area.Right - (W + 12 * S) / 2f;
         PlatformBounds(ref minX, ref maxX);
     }
 
@@ -545,7 +698,7 @@ partial class PetForm : Form
         if (what == "info") { infoT = 160; return; }
         if (what == "pomo" || what == "pomodoro") { TogglePomo(); return; }
         if (what == "dump") { DumpState(); return; }
-        if (what == "ball") { StartBall(); return; }
+        if (what == "what") { ShowLatestTurnSummary(); return; }        if (what == "ball") { StartBall(); return; }
         if (what == "cookie") { StartCookie(); return; }
         if (what == "summary") { ShowSummary(); return; }
         foreach (Act a in Enum.GetValues(typeof(Act)))
@@ -608,6 +761,13 @@ partial class PetForm : Form
         string[] files;
         try { files = Directory.Exists(Paths.Sessions) ? Directory.GetFiles(Paths.Sessions, "*.txt") : new string[0]; }
         catch { files = new string[0]; }
+        if (frame % 750 == 1)
+            try
+            {
+                foreach (string t in Directory.GetFiles(Paths.Sessions, "*.tmp"))
+                    if (DateTime.UtcNow - File.GetLastWriteTimeUtc(t) > TimeSpan.FromMinutes(5)) File.Delete(t);
+            }
+            catch { }
 
         foreach (string f in files)
         {
@@ -617,6 +777,7 @@ partial class PetForm : Form
             if (ageMin > 24 * 60) { try { File.Delete(f); } catch { } continue; }
             if (s.State == "working" && ageMin > 30) s.State = "stale";
             if (s.State == "waiting" && ageMin > 240) s.State = "stale";
+            if (s.State == "idle" && ageMin > 120) s.State = "stale";
             list.Add(s);
 
             string ps; long pt, pSince;
@@ -716,6 +877,7 @@ partial class PetForm : Form
         else if (wk > 0) { ic = icoWorking; t = Cfg.Name + " · عم يشتغل" + (wk > 1 ? " (" + wk + ")" : " (" + First("working").Project + ")"); }
         else if (doneT > 0) { ic = icoDone; t = Cfg.Name + " · خلص ✓"; }
         else { ic = icoIdle; t = Cfg.Name + " · " + Config.MoodName(CurrentMood()); }
+        if (autoHidden && !Cfg.Hidden && wt == 0 && wk == 0) t = Cfg.Name + " · مخفي (شاشة كاملة) · اكبس لترجّعه";
         if (t.Length > 63) t = t.Substring(0, 62) + "…";
         if (tray.Icon != ic) tray.Icon = ic;
         if (tray.Text != t) tray.Text = t;
@@ -728,37 +890,86 @@ partial class PetForm : Form
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder sb, int n);
     [StructLayout(LayoutKind.Sequential)] struct RECT { public int L, T, R, B; }
 
+    [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int index);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int state);
+
+    // Shell surfaces that cover a whole screen for a moment (Alt+Tab, Task View, Start, lock screen, ...)
+    static readonly string[] ShellOverlays = {
+        "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "XamlExplorerHostIslandWindow",
+        "MultitaskingViewFrame", "TaskSwitcherWnd", "ForegroundStaging", "Windows.UI.Core.CoreWindow",
+        "TopLevelWindowForOverflowXamlIsland", "NotifyIconOverflowWindow", "LockScreenBackstopFrame" };
+
+    int fullStreak;
+    IntPtr shownOver, hiddenFor;   // the user brought the pet back while this window was in front: don't hide for it again
+
+    /// Is a real fullscreen window (video, game, slideshow) in front, on the pet's screen?
+    /// Only a window that covers the whole monitor, is not just maximized (a maximized window with an
+    /// auto-hide taskbar covers the screen too) and is not a shell overlay counts.
+    bool FullscreenInFront(out IntPtr fg, out string why)
+    {
+        why = "";
+        fg = GetForegroundWindow();
+        if (fg == IntPtr.Zero || fg == Handle || (settings != null && !settings.IsDisposed && fg == settings.Handle)) return false;
+        StringBuilder cls = new StringBuilder(256);
+        GetClassName(fg, cls, 256);
+        string c = cls.ToString();
+        if (Array.IndexOf(ShellOverlays, c) >= 0) return false;
+        RECT r;
+        if (!GetWindowRect(fg, out r)) return false;
+        Screen fs = Screen.FromHandle(fg);
+        Rectangle b = fs.Bounds;
+        if (!(r.L <= b.Left && r.T <= b.Top && r.R >= b.Right && r.B >= b.Bottom)) return false;
+        if (fs.DeviceName != Screen.FromPoint(new Point((int)px + W / 2, (int)py + H - 2)).DeviceName) return false;
+        if (IsZoomed(fg)) return false;
+        const int WS_CAPTION = 0xC00000;
+        bool caption = (GetWindowLong(fg, -16) & WS_CAPTION) == WS_CAPTION;
+        // a window with a title bar that covers the screen is only fullscreen if Windows says so too
+        int quns = 0;
+        try { SHQueryUserNotificationState(out quns); } catch { }
+        bool shellSaysFull = quns == 2 || quns == 3 || quns == 4;   // busy (fullscreen app), D3D fullscreen, presentation
+        if (caption && !shellSaysFull) return false;
+        string proc = "";
+        try { uint pid; GetWindowThreadProcessId(fg, out pid); proc = System.Diagnostics.Process.GetProcessById((int)pid).ProcessName; } catch { }
+        why = "class=" + c + " proc=" + proc + " rect=" + r.L + "," + r.T + "," + r.R + "," + r.B + " caption=" + caption + " quns=" + quns;
+        return true;
+    }
+
     void CheckFullscreen()
     {
         bool full = false;
+        IntPtr fg = IntPtr.Zero;
+        string why = "";
         if (Cfg.HideFullscreen)
-            try
-            {
-                IntPtr fg = GetForegroundWindow();
-                if (fg != IntPtr.Zero && fg != Handle && (settings == null || settings.IsDisposed || fg != settings.Handle))
-                {
-                    StringBuilder cls = new StringBuilder(256);
-                    GetClassName(fg, cls, 256);
-                    string c = cls.ToString();
-                    if (c != "Progman" && c != "WorkerW" && c != "Shell_TrayWnd" && c != "Shell_SecondaryTrayWnd")
-                    {
-                        RECT r;
-                        if (GetWindowRect(fg, out r))
-                        {
-                            Screen fs = Screen.FromHandle(fg);
-                            Rectangle b = fs.Bounds;
-                            full = r.L <= b.Left && r.T <= b.Top && r.R >= b.Right && r.B >= b.Bottom
-                                   && fs.DeviceName == Screen.FromPoint(new Point((int)px + W / 2, (int)py + H / 2)).DeviceName;
-                        }
-                    }
-                }
-            }
-            catch { }
+            try { full = FullscreenInFront(out fg, out why); } catch { }
+        if (shownOver != IntPtr.Zero)
+        {
+            // the user brought the pet back over this window: keep it shown until the window leaves fullscreen or closes
+            if (fg == shownOver && !full) shownOver = IntPtr.Zero;
+            else if (!IsWindow(shownOver)) shownOver = IntPtr.Zero;
+            if (full && fg == shownOver) full = false;
+        }
+        // hide only after it stays fullscreen for 2 checks (~2 s), so a passing overlay doesn't make it blink
+        fullStreak = full ? fullStreak + 1 : 0;
+        if (full && fullStreak < 2) return;
         if (full != autoHidden)
         {
             autoHidden = full;
+            if (full) { hiddenFor = fg; Log("auto-hide for fullscreen window: " + why); }
             if (!Cfg.Hidden) { if (full) Hide(); else Show(); }
+            UpdateTray();
         }
+    }
+
+    /// Tray click: show the pet if it can't be seen (hidden by the user or by a fullscreen window), else hide it.
+    void TrayToggle()
+    {
+        if (!Visible)
+        {
+            if (autoHidden) { shownOver = hiddenFor; autoHidden = false; fullStreak = 0; }
+            SetHidden(false, true);
+        }
+        else SetHidden(true, true);
     }
 
     // ================================================================ main loop
@@ -766,7 +977,7 @@ partial class PetForm : Form
     void Tick()
     {
         frame++;
-        if (frame % 15 == 1) ScanSessions();
+        if (frame % 15 == 1 || sessionsChanged) { sessionsChanged = false; ScanSessions(); }
         if (frame % 25 == 0) CheckFullscreen();
         if (doneT > 0 && doneT != int.MaxValue && --doneT == 0) UpdateTray();
         if (infoT > 0) infoT--;
@@ -774,12 +985,19 @@ partial class PetForm : Form
         if (thoughtT > 0) thoughtT--;
         UpdateNeeds();
         ExtrasTick();
+        MoreTick();
         FeaturesTick();
 
         if (!Visible) return;
 
+        if (displaysChanged) OnDisplaysChanged();
         Screen scr = Screen.FromPoint(new Point((int)px + W / 2, (int)py + H - 2));
         wa = scr.WorkingArea;
+        if (!dragging && !flying && !onPlatform)
+        {
+            Cfg.Screen = scr.DeviceName;
+            Cfg.HomeX = Math.Max(0, Math.Min(1, (px + W / 2f - wa.Left) / Math.Max(1, wa.Width)));
+        }
         PlatformTick();
         float ground = GroundY();
         float minX, maxX;
@@ -1230,7 +1448,7 @@ partial class PetForm : Form
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
-        if (e.Button == MouseButtons.Right) { ShowMenu(); return; }
+        if (e.Button == MouseButtons.Right) { if (!SessionMenuAt()) ShowMenu(); return; }
         if (e.Button != MouseButtons.Left) return;
         if (FeatureMouseDown()) return;
         mouseDown = true; dragging = false;
@@ -1348,12 +1566,20 @@ partial class PetForm : Form
         lastHud = Rectangle.Empty;
 
         // popups are expensive to draw, so they are cached and refreshed a few times a second
+        // bubble buttons: hover look and a hand cursor
+        string hb = null;
+        Point fpt = FramePoint(Cursor.Position);
+        foreach (KeyValuePair<RectangleF, string> b in permButtons) if (b.Key.Contains(fpt)) hb = b.Value;
+        hoverBtn = hb;
+        Cursor want = hb != null ? Cursors.Hand : Cursors.Default;
+        if (Cursor != want) Cursor = want;
         hoverRowId = null;
         if (!lastCard.IsEmpty)
             foreach (KeyValuePair<RectangleF, string> row in cardRows)
                 if (row.Key.Contains(FramePoint(Cursor.Position))) hoverRowId = row.Value;
         string sig = (infoT > 0 || hoverT > 18) + "|" + (doneT > 0) + "|" + (nudgeT > 0) + "|" + wt + "|" + wk + "|" + (summaryT > 0) + "|" + hoverRowId + "|" +
-                     (thoughtT > 0 ? thought : "") + "|" + PomoActive + "|" + Cfg.WorkBubble;
+                     (thoughtT > 0 ? thought : "") + "|" + PomoActive + "|" + Cfg.WorkBubble + "|" + (wt > 0 ? First("waiting").Perm : "") + "|" + hoverBtn + "|" + turnSumT / 25 + turnSumLoading
+                     + "|" + (wt > 0 && First("waiting").Perm != "" ? (DateTime.UtcNow.Ticks / TimeSpan.TicksPerSecond).ToString() : "") + "|" + askDone + "|" + string.Join(",", new List<int>(askSel).ConvertAll(i => i.ToString()).ToArray());
         Cached(g, popLayer, 150, bottom, sig, pg => DrawPopups(pg, cx, bottom, wk, wt));
     }
 
@@ -1362,9 +1588,11 @@ partial class PetForm : Form
         lastCard = Rectangle.Empty;
         lastPopup = Rectangle.Empty;
         popupSessId = null;
+        permButtons.Clear();
+        if (turnSumT > 0) { DrawTurnSummary(g, cx, bottom); return; }
         if (summaryT > 0 && !(infoT > 0 || hoverT > 18)) { DrawSummary(g, cx, bottom); return; }
         if (infoT > 0 || hoverT > 18) { DrawCard(g, cx, bottom); return; }
-        if (doneT > 0 && doneLines != null) { popupSessId = doneSessId; DrawBubble(g, doneLines, cx, bottom, 2, Theme.Green, 0); return; }
+        if (doneT > 0 && doneLines != null) { popupSessId = doneSessId; DrawDone(g, cx, bottom); return; }
         if (nudgeT > 0 && nudgeLines != null) { DrawBubble(g, nudgeLines, cx, bottom, nudgeIcon, nudgeColor, 0); return; }
         if (wt > 0)
         {
@@ -1379,17 +1607,10 @@ partial class PetForm : Form
             popupSessId = s.Id;
             if (Cfg.WorkBubble == 0)
             {
-                string l1 = wk > 1 ? "عم اشتغل على " + wk + " جلسات" : "عم اشتغل…";
-                SessionUsage su = Usage.Snap.For(s.Id);
-                string model = su != null ? Usage.Pretty(su.Model) : "";
-                List<string> parts = new List<string>();
-                if (wk == 1) parts.Add(s.Project);
-                if (wk == 1 && model != "") parts.Add(model);
-                if (Cfg.ShowElapsed) parts.Add(Elapsed(s.Since));
-                List<string> ls = new List<string> { l1 };
-                if (parts.Count > 0) ls.Add(string.Join("  ·  ", parts.ToArray()));
-                if (wk == 1 && !string.IsNullOrEmpty(s.Tool)) ls.Add(s.Tool);
-                DrawBubble(g, ls.ToArray(), cx, bottom, 1, Theme.Yellow, 0);
+                List<Sess> working = new List<Sess>();
+                foreach (Sess x in sessions) if (x.State == "working") working.Add(x);
+                working.Sort((a, b) => a.Since.CompareTo(b.Since));
+                DrawWork(g, working, cx, bottom);
             }
             else if (Cfg.WorkBubble == 1)
                 DrawBubble(g, new[] { Cfg.ShowElapsed ? Elapsed(s.Since) : "…" }, cx, bottom, 1, Theme.Yellow, wk > 1 ? wk : 0);
@@ -1405,7 +1626,7 @@ partial class PetForm : Form
         new[] { 2,2 },
         new[] { 2,1, 1,2, 2,2, 3,2, 2,3 },
         new[] { 2,0, 2,1, 0,2, 1,2, 2,2, 3,2, 4,2, 2,3, 2,4, 1,1, 3,1, 1,3, 3,3 },
-        new[] { 0,0, 1,1, 2,2, 3,3, 4,4, 4,0, 3,1, 1,3, 0,4 },
+        new[] { 2,0, 2,1, 0,2, 1,2, 2,2, 3,2, 4,2, 2,3, 2,4, 0,0, 1,1, 3,3, 4,4, 4,0, 3,1, 1,3, 0,4 },
     };
 
     void DrawSpinner(Graphics g, int x, int y, int cell)

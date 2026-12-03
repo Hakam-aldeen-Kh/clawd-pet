@@ -36,6 +36,7 @@ partial class PetForm
     /// Runs the 25 Hz behaviour steps and renders at the display rate, interpolating movement in between.
     void FrameLoop()
     {
+        Heartbeat();
         double now = clock.Elapsed.TotalMilliseconds;
         double dt = Math.Min(250, now - lastMs);
         lastMs = now;
@@ -383,6 +384,117 @@ partial class PetForm
         }
     }
 
+    // ================================================================ working bubble
+
+    /// "Bash: npm test" -> ("Bash", "npm test")
+    static void SplitTool(string tool, out string name, out string arg)
+    {
+        tool = tool ?? "";
+        int i = tool.IndexOf(": ");
+        if (i > 0 && i < 40) { name = tool.Substring(0, i); arg = tool.Substring(i + 2); }
+        else { name = tool; arg = ""; }
+    }
+
+    /// A small rounded label, drawn right-aligned at 'right'; returns its left edge.
+    float Chip(Graphics g, string text, Font f, float right, float y, float h, Color tint)
+    {
+        SizeF ts = Meas(g, text, f);
+        RectangleF r = new RectangleF(right - ts.Width - Theme.Px(14), y, ts.Width + Theme.Px(14), h);
+        FillRound(g, Alpha(tint, 46), r, h / 2);
+        Txt(g, text, f, r, Color.FromArgb(255, Math.Min(255, tint.R + 25), Math.Min(255, tint.G + 25), Math.Min(255, tint.B + 25)), 1);
+        return r.X;
+    }
+
+    /// What Claude is doing: one session in detail (project, model, tool and its argument, time),
+    /// or a compact row per session when several are working.
+    void DrawWork(Graphics g, List<Sess> work, int centerX, int bottomY)
+    {
+        if (work.Count == 0) return;
+        Font fT = F(10f, true), fS = F(8.5f, false), fChip = F(7.5f, true), fMono = Theme.MonoFont(), fTime = F(8.5f, true);
+        int pad = Theme.Px(12), badge = Theme.Px(30), chipH = Theme.Px(18);
+        int rows = Math.Min(3, work.Count);
+        bool multi = work.Count > 1;
+        Sess s0 = work[0];
+        string toolName, toolArg;
+        SplitTool(s0.Tool, out toolName, out toolArg);
+        SessionUsage su = Usage.Snap.For(s0.Id);
+
+        string title = multi ? "عم اشتغل على " + work.Count + " جلسات" : "عم اشتغل";
+        List<string> meta = new List<string>();
+        if (!multi)
+        {
+            meta.Add(s0.Project);
+            if (su != null && su.Model != "") meta.Add(Usage.Pretty(su.Model));
+            if (s0.AgentCount > 0) meta.Add(s0.AgentCount + " وكيل");
+        }
+        string metaText = string.Join("  ·  ", meta.ToArray());
+
+        int w = multi ? Theme.Px(330) : Theme.Px(300);
+        if (!multi)
+        {
+            float need = Math.Max(Meas(g, metaText, fS).Width, Meas(g, toolArg, fMono).Width + Meas(g, toolName, fChip).Width + Theme.Px(24));
+            w = (int)Math.Max(Theme.Px(250), Math.Min(Theme.Px(400), need + badge + 2 * pad + Theme.Px(12)));
+        }
+        int rowH = Theme.Px(24);
+        int bodyH = multi ? Theme.Px(24) + rows * rowH : Theme.Px(22) + Theme.Px(18) + (toolName != "" ? chipH + Theme.Px(8) : 0);
+        int h = pad * 2 + Math.Max(badge, bodyH);
+        Rectangle r = Frame(g, w, h, centerX, bottomY, false);
+        int R = r.Right - pad, L = r.X + pad;
+        float cy = r.Y + pad;
+
+        Badge(g, 1, Theme.Accent, R - badge, (int)cy, badge);
+        int tr = R - badge - Theme.Px(10);
+        Txt(g, title, fT, new RectangleF(L, cy - 1, tr - L, Theme.Px(22)), PopFg, 0);
+        if (!multi && Cfg.ShowElapsed)
+        {
+            string t = Elapsed(s0.Since);
+            SizeF tsz = Meas(g, t, fTime);
+            RectangleF tp = new RectangleF(L, cy, tsz.Width + Theme.Px(14), Theme.Px(20));
+            FillRound(g, Alpha(Theme.Yellow, 36), tp, tp.Height / 2);
+            Txt(g, t, fTime, tp, Theme.Yellow, 1);
+        }
+        cy += Theme.Px(22);
+
+        if (!multi)
+        {
+            Txt(g, metaText, fS, new RectangleF(L, cy, tr - L, Theme.Px(18)), PopSub, 0);
+            cy += Theme.Px(18) + Theme.Px(8);
+            if (toolName != "")
+            {
+                float cl = Chip(g, toolName, fChip, tr, cy, chipH, Theme.Accent);
+                if (toolArg != "")
+                    Txt(g, toolArg, fMono, new RectangleF(L, cy, cl - Theme.Px(8) - L, chipH), Color.FromArgb(232, 214, 196), 0);
+            }
+            return;
+        }
+
+        cy += Theme.Px(4);
+        for (int i = 0; i < rows; i++)
+        {
+            Sess s = work[i];
+            string tn, ta;
+            SplitTool(s.Tool, out tn, out ta);
+            float d = Theme.Px(7);
+            using (SolidBrush db = new SolidBrush(Theme.Yellow)) g.FillEllipse(db, tr - d, cy + (rowH - d) / 2f, d, d);
+            float nameR = tr - d - Theme.Px(8);
+            float left = L;
+            if (Cfg.ShowElapsed)
+            {
+                string t = Elapsed(s.Since);
+                SizeF ts = Meas(g, t, fTime);
+                Txt(g, t, fTime, new RectangleF(L, cy, ts.Width + 2, rowH), PopSub, 2);
+                left = L + ts.Width + Theme.Px(10);
+            }
+            float chipL = nameR;
+            if (tn != "") chipL = Chip(g, tn, fChip, left + Theme.Px(90), cy + (rowH - chipH) / 2f, chipH, Theme.Accent);
+            string name = s.Project;
+            Txt(g, name, F(9f, true), new RectangleF(left + Theme.Px(96), cy, nameR - left - Theme.Px(96), rowH), PopFg, 0);
+            cy += rowH;
+        }
+        if (work.Count > rows)
+            Txt(g, "+" + (work.Count - rows), fS, new RectangleF(L, r.Bottom - pad - Theme.Px(14), Theme.Px(40), Theme.Px(16)), PopSub, 2);
+    }
+
     void DrawThought(Graphics g, string text, int centerX, int bottomY)
     {
         Font f = F(9.5f, false);
@@ -419,8 +531,29 @@ partial class PetForm
         string body = plan ? "Claude جهّز خطة وبدو توافق عليها" : isQ ? s.QuestionText
                     : (s.Tool != "" ? s.Tool : (s.Detail != "" ? s.Detail : "بدو إذن ليكمّل"));
         string[] opts = isQ && !plan ? s.QuestionOptions : new string[0];
+        // a permission request the hook is holding for us: answer it right here
+        bool perm = !isQ && s.Perm != "";
+        string[] permAnswers = { "allow", "deny", "terminal" };
+        if (perm) { opts = new[] { "اسمح", "ارفض", "بالترمينال" }; permNonce = s.Perm.Split('|')[0]; }
+        // an AskUserQuestion the hook is holding for us: one question at a time, options are buttons
+        Approve.Question aq = AskQuestion(s);
+        int askN = askList != null ? askList.Count : 0;
+        List<string> askValues = new List<string>();
+        if (aq != null)
+        {
+            isQ = true; plan = false;
+            permNonce = askNonce;
+            title = askN > 1 ? "سؤال " + (askDone + 1) + " من " + askN : "عندي سؤال إلك";
+            body = aq.Text;
+            List<string> o = new List<string>();
+            for (int i = 0; i < aq.Options.Count; i++) { o.Add((aq.Multi && askSel.Contains(i) ? "✓ " : "") + aq.Options[i]); askValues.Add("opt:" + i); }
+            if (aq.Multi) { o.Add("تم"); askValues.Add("done"); }
+            o.Add("بالترمينال"); askValues.Add("terminal");
+            opts = o.ToArray();
+        }
         string extra = "";
-        if (isQ && s.QuestionCount > 1) extra = "السؤال 1 من " + s.QuestionCount;
+        if (aq != null && aq.Multi) extra = "فيك تختار أكتر من وحدة";
+        else if (aq == null && isQ && s.QuestionCount > 1) extra = "السؤال 1 من " + s.QuestionCount;
         if (waiting > 1) extra += (extra != "" ? " · " : "") + "+" + (waiting - 1) + " جلسة ناطرة";
 
         Font fT = F(10.5f, true), fP = F(8f, false), fBody = isQ ? F(10f, false) : Theme.MonoFont(), fOpt = F(8.5f, true), fX = F(8f, false);
@@ -439,7 +572,7 @@ partial class PetForm
         {
             float pw = Math.Min(innerMax, Meas(g, o, fOpt).Width + Theme.Px(22));
             if (rowX > 0 && rowX + pw > innerMax) { rows++; rowX = 0; }
-            if (rows > 2) { rows = 2; break; }
+            if (rows > (aq != null ? 4 : 2)) { rows = aq != null ? 4 : 2; break; }
             pr.Add(new RectangleF(rowX, (rows - 1) * (pillH + gap), pw, pillH));
             shown.Add(o);
             rowX += pw + gap;
@@ -453,7 +586,8 @@ partial class PetForm
         int inner = w - 2 * pad;
         int h = (int)Math.Ceiling(pad + badge + Theme.Px(10) + bodyH + 2 * boxPad
               + (shown.Count > 0 ? Theme.Px(12) + rows * pillH + (rows - 1) * gap : 0)
-              + (extra != "" ? Theme.Px(8) + fX.GetHeight(g) : 0) + pad);
+              + (extra != "" ? Theme.Px(8) + fX.GetHeight(g) : 0)
+              + (s.Perm != "" ? Theme.Px(10) + Theme.Px(4) + Theme.Px(4) + fX.GetHeight(g) : 0) + pad);
         Rectangle r = Frame(g, w, h, centerX, bottomY, false);
 
         int R = r.Right - pad, L = r.X + pad;
@@ -478,8 +612,27 @@ partial class PetForm
             for (int i = 0; i < shown.Count; i++)
             {
                 RectangleF o = new RectangleF(R - pr[i].X - pr[i].Width, cy + pr[i].Y, pr[i].Width, pr[i].Height);
-                FillRound(g, PopRaised, o, o.Height / 2);
-                using (Pen pen = new Pen(Alpha(Theme.Red, 130), 1))
+                Color edge = Theme.Red;
+                bool lit = false;
+                if (perm)
+                {
+                    permButtons.Add(new KeyValuePair<RectangleF, string>(o, permAnswers[i]));
+                    edge = i == 0 ? Theme.Green : i == 1 ? Theme.Red : PopSub;
+                    lit = i == 0;
+                }
+                else if (aq != null && i < askValues.Count)
+                {
+                    string v = askValues[i];
+                    permButtons.Add(new KeyValuePair<RectangleF, string>(o, v));
+                    edge = v == "terminal" ? PopSub : Theme.Green;
+                    lit = v == "done" || (v.StartsWith("opt:") && askSel.Contains(int.Parse(v.Substring(4))));
+                }
+                string val = perm ? permAnswers[i] : (aq != null && i < askValues.Count ? askValues[i] : null);
+                bool hot = val != null && val == hoverBtn;
+                FillRound(g, hot ? Color.FromArgb(255, PopRaised.R + 18, PopRaised.G + 18, PopRaised.B + 18) : PopRaised, o, o.Height / 2);
+                if (lit) FillRound(g, Alpha(Theme.Green, hot ? 110 : 70), o, o.Height / 2);
+                if (hot) edge = Color.FromArgb(255, Math.Min(255, edge.R + 40), Math.Min(255, edge.G + 40), Math.Min(255, edge.B + 40));
+                using (Pen pen = new Pen(Alpha(edge, 130), 1))
                 using (GraphicsPath gp = RoundRect(new RectangleF(o.X + 0.5f, o.Y + 0.5f, o.Width - 1, o.Height - 1), o.Height / 2))
                     g.DrawPath(pen, gp);
                 Txt(g, shown[i], fOpt, o, PopFg, 1);
@@ -490,6 +643,18 @@ partial class PetForm
         {
             cy += Theme.Px(8);
             Txt(g, extra, fX, new RectangleF(L, cy, inner, fX.GetHeight(g)), PopSub, 0);
+            cy += fX.GetHeight(g);
+        }
+        // how long the hook keeps waiting before Claude Code asks in the terminal instead
+        if (s.Perm != "")
+        {
+            double total = Config.ApproveSeconds[Cfg.ApproveWait] * (s.Perm.EndsWith("|q") ? 2 : 1);
+            double left = Math.Max(0, total - TimeSpan.FromTicks(DateTime.UtcNow.Ticks - s.Ticks).TotalSeconds);
+            cy += Theme.Px(10);
+            Bar(g, new RectangleF(L, cy, inner, Theme.Px(4)), left * 100 / total, left < 6 ? Theme.Red : Alpha(Theme.Accent, 200), true);
+            cy += Theme.Px(8);
+            Txt(g, left > 0 ? "بيرجع يسألك بالترمينال بعد " + (int)Math.Ceiling(left) + " ث" : "عم يرجع للترمينال…",
+                fX, new RectangleF(L, cy, inner, fX.GetHeight(g)), Alpha(PopSub, 200), 0);
         }
     }
 
@@ -561,6 +726,52 @@ partial class PetForm
         Txt(g, into + "/" + need + " XP", F(7.5f, false), new RectangleF(xb.Right + Theme.Px(6), cy + Theme.Px(27), Theme.Px(70), Theme.Px(20)), PopSub, 2);
         cy += headH + secGap;
 
+        // ---- sessions
+        Divider(g, L, R, cy - secGap / 2f);
+        Txt(g, "الجلسات", F(8.5f, true), new RectangleF(L, cy, R - L, Theme.Px(18)), PopSub, 0);
+        if (live.Count > 0) Txt(g, "اكبس على جلسة لتروح عليها", F(7.5f, false), new RectangleF(L, cy, R - L, Theme.Px(18)), Alpha(PopSub, 170), 2);
+        cardRows = new List<KeyValuePair<RectangleF, string>>();
+        cy += Theme.Px(20);
+        if (live.Count == 0)
+        {
+            Txt(g, "Claude مرتاح هلق، ما في شغل", F(9f, false), new RectangleF(L, cy, R - L, sessH), PopSub, 0);
+            cy += sessH;
+        }
+        for (int i = 0; i < rows; i++)
+        {
+            Sess s = live[i];
+            RectangleF rowR = new RectangleF(L - Theme.Px(6), cy - Theme.Px(3), R - L + Theme.Px(12), sessH - Theme.Px(2));
+            cardRows.Add(new KeyValuePair<RectangleF, string>(rowR, s.Id));
+            if (hoverRowId == s.Id) FillRound(g, PopRaised, rowR, Theme.Px(8));
+            string st; Color sc;
+            switch (s.State)
+            {
+                case "working": st = "عم يشتغل · " + Elapsed(s.Since); sc = Theme.Yellow; break;
+                case "waiting": st = s.Detail == "question" ? "عنده سؤال" : "ناطر موافقتك"; sc = Theme.Red; break;
+                case "done": st = "خلص · " + Ago(s.Ticks); sc = Theme.Green; break;
+                case "idle": st = "جاهز"; sc = PopSub; break;
+                default: st = "واقف"; sc = PopSub; break;
+            }
+            if (s.AgentCount > 0) st += " · " + s.AgentCount + " وكيل";
+            float d = Theme.Px(8);
+            using (SolidBrush db = new SolidBrush(sc)) g.FillEllipse(db, R - d, cy + Theme.Px(7), d, d);
+            SizeF sts = Meas(g, st, F(8f, true));
+            RectangleF pill = new RectangleF(L, cy + (sessH - Theme.Px(22)) / 2f - Theme.Px(2), sts.Width + Theme.Px(16), Theme.Px(22));
+            FillRound(g, Alpha(sc, 38), pill, pill.Height / 2);
+            Txt(g, st, F(8f, true), pill, Color.FromArgb(255, Math.Min(255, sc.R + 30), Math.Min(255, sc.G + 30), Math.Min(255, sc.B + 30)), 1);
+            float nameR = R - d - Theme.Px(8), nameL = pill.Right + Theme.Px(10);
+            Txt(g, s.Project, F(9.5f, true), new RectangleF(nameL, cy, nameR - nameL, Theme.Px(20)), PopFg, 0);
+            SessionUsage su = Usage.Snap.For(s.Id);
+            string meta = "";
+            if ((s.State == "working" || s.State == "waiting") && s.Tool != "") meta = s.Tool;
+            else if (su != null && su.Model != "") meta = Usage.Pretty(su.Model) + " · سياق " + Usage.Tokens(su.Context);
+            if (meta != "")
+                Txt(g, meta, s.State == "working" && s.Tool != "" ? Theme.MonoFont() : F(8f, false), new RectangleF(nameL, cy + Theme.Px(19), nameR - nameL, Theme.Px(16)), PopSub, 0);
+            cy += sessH;
+        }
+
+        cy += secGap;
+
         // ---- plan limits (from the status line)
         if (lim.Any)
         {
@@ -602,46 +813,7 @@ partial class PetForm
             Txt(g, v.ToString(), F(9f, true), new RectangleF(cL, cy, colW, Theme.Px(20)), v < 25 ? Theme.Red : PopFg, 2);
             Bar(g, new RectangleF(cL, cy + Theme.Px(26), colW, Theme.Px(5)), vals[i], vals[i] < 25 ? Theme.Red : cols[i], true);
         }
-        cy += needH + secGap - Theme.Px(6);
-
-        // ---- sessions
-        Divider(g, L, R, cy - secGap / 2f);
-        Txt(g, "الجلسات", F(8.5f, true), new RectangleF(L, cy, R - L, Theme.Px(18)), PopSub, 0);
-        if (live.Count > 0) Txt(g, "اكبس على جلسة لتروح عليها", F(7.5f, false), new RectangleF(L, cy, R - L, Theme.Px(18)), Alpha(PopSub, 170), 2);
-        cardRows = new List<KeyValuePair<RectangleF, string>>();
-        cy += Theme.Px(20);
-        if (live.Count == 0)
-        {
-            Txt(g, "Claude مرتاح هلق، ما في شغل", F(9f, false), new RectangleF(L, cy, R - L, sessH), PopSub, 0);
-            cy += sessH;
-        }
-        for (int i = 0; i < rows; i++)
-        {
-            Sess s = live[i];
-            RectangleF rowR = new RectangleF(L - Theme.Px(6), cy - Theme.Px(3), R - L + Theme.Px(12), sessH - Theme.Px(2));
-            cardRows.Add(new KeyValuePair<RectangleF, string>(rowR, s.Id));
-            if (hoverRowId == s.Id) FillRound(g, PopRaised, rowR, Theme.Px(8));
-            string st; Color sc;
-            switch (s.State)
-            {
-                case "working": st = "عم يشتغل · " + Elapsed(s.Since); sc = Theme.Yellow; break;
-                case "waiting": st = s.Detail == "question" ? "عنده سؤال" : "ناطر موافقتك"; sc = Theme.Red; break;
-                case "done": st = "خلص · " + Ago(s.Ticks); sc = Theme.Green; break;
-                default: st = "واقف"; sc = PopSub; break;
-            }
-            float d = Theme.Px(8);
-            using (SolidBrush db = new SolidBrush(sc)) g.FillEllipse(db, R - d, cy + Theme.Px(7), d, d);
-            SizeF sts = Meas(g, st, F(8f, true));
-            RectangleF pill = new RectangleF(L, cy + (sessH - Theme.Px(22)) / 2f - Theme.Px(2), sts.Width + Theme.Px(16), Theme.Px(22));
-            FillRound(g, Alpha(sc, 38), pill, pill.Height / 2);
-            Txt(g, st, F(8f, true), pill, Color.FromArgb(255, Math.Min(255, sc.R + 30), Math.Min(255, sc.G + 30), Math.Min(255, sc.B + 30)), 1);
-            float nameR = R - d - Theme.Px(8), nameL = pill.Right + Theme.Px(10);
-            Txt(g, s.Project, F(9.5f, true), new RectangleF(nameL, cy, nameR - nameL, Theme.Px(20)), PopFg, 0);
-            SessionUsage su = Usage.Snap.For(s.Id);
-            if (su != null && su.Model != "")
-                Txt(g, Usage.Pretty(su.Model) + " · سياق " + Usage.Tokens(su.Context), F(8f, false), new RectangleF(nameL, cy + Theme.Px(19), nameR - nameL, Theme.Px(16)), PopSub, 0);
-            cy += sessH;
-        }
+        cy += needH - Theme.Px(6);
 
         // ---- footer
         cy += secGap - Theme.Px(6);

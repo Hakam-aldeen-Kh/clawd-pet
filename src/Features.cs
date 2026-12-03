@@ -35,6 +35,56 @@ partial class PetForm
     List<KeyValuePair<RectangleF, string>> cardRows = new List<KeyValuePair<RectangleF, string>>();
     string hoverRowId, popupSessId, doneSessId;
     Rectangle lastPopup;
+    readonly List<KeyValuePair<RectangleF, string>> permButtons = new List<KeyValuePair<RectangleF, string>>();
+    string permNonce;
+    string hoverBtn;   // value of the bubble button under the mouse, for its hover look
+
+    // AskUserQuestion answered on the bubble
+    string askNonce;
+    List<Approve.Question> askList;
+    int askDone;
+    readonly HashSet<int> askSel = new HashSet<int>();
+
+    /// The question to show for a session whose AskUserQuestion is held by the hook, or null.
+    Approve.Question AskQuestion(Sess s)
+    {
+        if (s.Detail != "question" || !s.Perm.EndsWith("|q")) return null;
+        string n = s.Perm.Split('|')[0];
+        if (n != askNonce)
+        {
+            askNonce = n; askSel.Clear();
+            askList = Approve.ReadQuestions(n);
+            askDone = Approve.ReadProgress(n).Count;
+        }
+        return askList != null && askDone < askList.Count ? askList[askDone] : null;
+    }
+
+    void AskClick(string v)
+    {
+        if (askList == null || askDone >= askList.Count) return;
+        Approve.Question q = askList[askDone];
+        string[] pick = null;
+        if (v.StartsWith("opt:"))
+        {
+            int i = int.Parse(v.Substring(4));
+            if (i >= q.Options.Count) return;
+            if (q.Multi) { if (!askSel.Remove(i)) askSel.Add(i); Sfx("chirp"); return; }
+            pick = new[] { q.Options[i] };
+        }
+        else if (v == "done")
+        {
+            if (askSel.Count == 0) { hopV = 0.8f * S; return; }
+            List<int> idx = new List<int>(askSel); idx.Sort();
+            List<string> labels = new List<string>();
+            foreach (int i in idx) labels.Add(q.Options[i]);
+            pick = labels.ToArray();
+        }
+        if (pick == null) return;
+        Approve.AddProgress(askNonce, pick);
+        askDone++; askSel.Clear();
+        Sfx("pop"); hopV = 1.2f * S;
+        if (askDone >= askList.Count) Approve.Send(askNonce, "answered");
+    }
 
     static void Focus(IntPtr h)
     {
@@ -567,8 +617,19 @@ partial class PetForm
     /// A click on a speech bubble about a session jumps to that session.
     bool PopupClick()
     {
+        if (turnSumT > 0 && lastPopup.Contains(FramePoint(Cursor.Position))) { turnSumT = 0; turnSum = null; return true; }
         if (summaryT > 0 && lastPopup.Contains(FramePoint(Cursor.Position))) { summaryT = 0; return true; }
         if (popupSessId == null || lastPopup.IsEmpty || !lastPopup.Contains(FramePoint(Cursor.Position))) return false;
+        foreach (KeyValuePair<RectangleF, string> b in permButtons)
+            if (b.Key.Contains(FramePoint(Cursor.Position)))
+            {
+                if (b.Value.StartsWith("opt:") || b.Value == "done") { AskClick(b.Value); return true; }
+                if (b.Value.StartsWith("summary:")) { ShowTurnSummary(b.Value.Substring(8)); return true; }
+                Approve.Send(permNonce, b.Value);
+                if (b.Value == "terminal") FocusSession(popupSessId);
+                else { hopV = 1.2f * S; Sfx(b.Value == "allow" ? "pop" : "chirp"); }
+                return true;
+            }
         string id = popupSessId;
         if (doneT > 0) { doneT = 0; celebrateT = 0; UpdateTray(); }
         FocusSession(id);
@@ -584,10 +645,41 @@ partial class PetForm
 
     // ================================================================ per-tick
 
+    /// Warns once per limit window when the 5-hour or weekly plan limit passes 80% and again at 95%.
+    void CheckLimits()
+    {
+        if (!Cfg.LimitWarn) return;
+        Limits.Info li = Limits.Get();
+        if (!li.Any) return;
+        WarnLimit("5h", "حد الـ 5 ساعات", li.FivePct, li.FiveReset);
+        WarnLimit("7d", "الحد الأسبوعي", li.WeekPct, li.WeekReset);
+    }
+
+    void WarnLimit(string key, string name, double pct, DateTime reset)
+    {
+        int level = pct >= 95 ? 95 : pct >= 80 ? 80 : 0;
+        if (level == 0) return;
+        string mark = key + level + ":" + reset.Ticks;
+        List<string> seen = new List<string>((Cfg.LimitWarned ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
+        if (seen.Contains(mark)) return;
+        // reaching 95 first also counts as having warned about 80
+        seen.Add(mark);
+        if (level == 95) seen.Add(key + "80:" + reset.Ticks);
+        while (seen.Count > 8) seen.RemoveAt(0);
+        Cfg.LimitWarned = string.Join(",", seen.ToArray());
+        Cfg.Save();
+        string when = Limits.ResetText(reset);
+        Nudge(new[] { name + " وصل " + (int)pct + "%", when != "" ? when : "خفّف شوي" }, IcoBolt, level == 95 ? Theme.Red : Theme.Yellow, 300);
+        Chime();
+        Balloon("Clawd · " + name, (int)pct + "%" + (when != "" ? " · " + when : ""));
+        hopV = 1.2f * S;
+    }
+
     void FeaturesTick()
     {
         if (summaryT > 0) summaryT--;
         if (frame % 25 != 0) return;
+        if (frame % 125 == 0) CheckLimits();
         string today = DateTime.Now.ToString("yyyy-MM-dd");
         if (Cfg.Summary && DateTime.Now.Hour >= Cfg.SummaryHour && Cfg.SummaryDay != today && Cfg.DoneToday > 0 &&
             Count("working") == 0 && Count("waiting") == 0 && Visible && summaryT == 0)

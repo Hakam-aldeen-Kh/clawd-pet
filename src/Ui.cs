@@ -469,8 +469,10 @@ class SessionList : UiControl
             case "working": c = Theme.Yellow; st = "عم يشتغل · " + PetForm.Elapsed(s.Since); break;
             case "waiting": c = Theme.Red; st = s.Detail == "question" ? "عنده سؤال" : "ناطر موافقتك"; break;
             case "done": c = Theme.Green; st = "خلص"; break;
+            case "idle": c = Theme.Sub; st = "جاهز"; break;
             default: c = Theme.Border; st = "واقف"; break;
         }
+        if (s.AgentCount > 0) st += " · " + s.AgentCount + " وكيل";
     }
 }
 
@@ -690,5 +692,72 @@ class DarkMenuRenderer : ToolStripProfessionalRenderer
             int x = r.X, y = r.Y, w = r.Width, h = r.Height;
             e.Graphics.DrawLines(p, new Point[] { new Point(x + w / 4, y + h / 2), new Point(x + w / 2 - 1, y + h * 3 / 4 - 1), new Point(x + w * 3 / 4 + 1, y + h / 4 + 1) });
         }
+    }
+}
+
+/// A settings page that scrolls: its controls live in Content, which moves up and down inside this viewport.
+/// Mouse wheel (routed by the settings form) and a slim draggable bar on the left, in the window's dark theme.
+class ScrollPage : Panel
+{
+    public readonly Panel Content = new Panel();
+    readonly Panel thumb = new Panel();
+    int offset, dragY, dragOffset;
+    bool drag;
+
+    public ScrollPage(int w, int h)
+    {
+        BackColor = Theme.Bg;
+        SetBounds(0, 0, w, h);
+        Content.BackColor = Theme.Bg;
+        Content.SetBounds(0, 0, w, h);
+        Controls.Add(Content);
+        thumb.BackColor = Theme.Border;
+        thumb.Cursor = Cursors.Hand;
+        thumb.Visible = false;
+        Controls.Add(thumb);
+        thumb.BringToFront();
+        thumb.MouseDown += (s, e) => { drag = true; dragY = Cursor.Position.Y; dragOffset = offset; thumb.BackColor = Theme.Sub; };
+        thumb.MouseMove += (s, e) =>
+        {
+            if (!drag) return;
+            int track = Height - thumb.Height;
+            if (track > 0) ScrollTo(dragOffset + (int)((long)(Cursor.Position.Y - dragY) * Max / track));
+        };
+        thumb.MouseUp += (s, e) => { drag = false; thumb.BackColor = Theme.Border; };
+    }
+
+    int Max { get { return Math.Max(0, Content.Height - Height); } }
+
+    /// Sizes the content to its controls; call after building the page or when it grows.
+    public void Fit()
+    {
+        int bottom = 0;
+        foreach (Control c in Content.Controls) bottom = Math.Max(bottom, c.Bottom);
+        Content.Height = Math.Max(Height, bottom + Theme.Px(24));
+        ScrollTo(offset);
+    }
+
+    public void ScrollBy(int d) { ScrollTo(offset + d); }
+
+    void ScrollTo(int v)
+    {
+        offset = Math.Max(0, Math.Min(Max, v));
+        Content.Top = -offset;
+        if (Max == 0) { thumb.Visible = false; return; }
+        int w = Theme.Px(6);
+        int h = Math.Max(Theme.Px(36), (int)((long)Height * Height / Content.Height));
+        int y = (int)((long)(Height - h) * offset / Max);
+        thumb.SetBounds(Theme.Px(5), y, w, h);
+        using (System.Drawing.Drawing2D.GraphicsPath gp = new System.Drawing.Drawing2D.GraphicsPath())
+        {
+            gp.AddArc(0, 0, w, w, 180, 180);
+            gp.AddArc(0, h - w, w, w, 0, 180);
+            gp.CloseFigure();
+            Region old = thumb.Region;
+            thumb.Region = new Region(gp);
+            if (old != null) old.Dispose();
+        }
+        thumb.Visible = true;
+        thumb.BringToFront();
     }
 }

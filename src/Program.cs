@@ -33,6 +33,7 @@ static class Paths
 
 static class Program
 {
+    public const string Version = "1.1.0";
     public const string QuitEventName = "Local\\ClawdPet_Quit_v1";
     public const string SettingsEventName = "Local\\ClawdPet_Settings_v1";
     public const string DoEventName = "Local\\ClawdPet_Do_v1";
@@ -65,6 +66,18 @@ static class Program
             return 0;
         }
 
+        if (cmd == "apply-update") return Updater.Apply(args);
+        bool justUpdated = cmd == "updated";
+        if (justUpdated) cmd = "";
+        if (cmd == "restart")
+        {
+            // started by the watchdog of a stuck pet: wait for it to be gone, then run normally
+            int old;
+            if (args.Length > 1 && int.TryParse(args[1], out old))
+                try { System.Diagnostics.Process.GetProcessById(old).WaitForExit(10000); } catch { }
+            cmd = "";
+        }
+
         bool created;
         mutex = new Mutex(true, "Local\\ClawdPet_Single_v1", out created);
         if (!created)
@@ -92,6 +105,7 @@ static class Program
         Application.SetCompatibleTextRenderingDefault(false);
         PetForm pet = new PetForm();
         if (cmd == "settings") pet.OpenSettingsSoon();
+        pet.JustUpdated = justUpdated;
         Application.Run(pet);
         GC.KeepAlive(mutex);
         return 0;
