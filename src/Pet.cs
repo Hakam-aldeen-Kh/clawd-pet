@@ -500,8 +500,7 @@ partial class PetForm : Form
     {
         try
         {
-            return File.Exists(Paths.ClaudeSettings) &&
-                File.ReadAllText(Paths.ClaudeSettings).IndexOf("ClawdPet.exe", StringComparison.OrdinalIgnoreCase) >= 0;
+            return Providers.AnyInstalled();
         }
         catch { return false; }
     }

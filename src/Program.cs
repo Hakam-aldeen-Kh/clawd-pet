@@ -5,9 +5,9 @@
 //   ClawdPet.exe                 run the pet (single instance)
 //   ClawdPet.exe settings        open the settings window of the running pet
 //   ClawdPet.exe quit            close the running pet
-//   ClawdPet.exe hook            Claude Code hook mode (reads hook JSON from stdin)
-//   ClawdPet.exe install-hooks   add hooks to ~/.claude/settings.json
-//   ClawdPet.exe remove-hooks    remove them again
+//   ClawdPet.exe hook            agent hook mode (Claude / Cursor / DeepSeek / Codex; reads JSON from stdin)
+//   ClawdPet.exe install-hooks   add Claude Code hooks to ~/.claude/settings.json
+//   ClawdPet.exe remove-hooks    remove Clawd hooks from all supported agents
 
 using System;
 using System.IO;
@@ -63,8 +63,8 @@ static class Program
         if (cmd == "uninstall") return Installer.Uninstall();
         if (cmd == "make-icon") return Installer.WriteIcon(args.Length > 1 ? args[1] : "clawd.ico");
         if (cmd == "statusline") return Limits.RunStatusLine(Hook.ReadStdin(3000));
-        if (cmd == "install-hooks") return HookInstaller.Install(Application.ExecutablePath) ? 0 : 1;
-        if (cmd == "remove-hooks" || cmd == "uninstall-hooks") return HookInstaller.Remove() ? 0 : 1;
+        if (cmd == "install-hooks") return Providers.Install(HookProvider.Claude, Application.ExecutablePath) ? 0 : 1;
+        if (cmd == "remove-hooks" || cmd == "uninstall-hooks") { Providers.RemoveAll(); return 0; }
         if (cmd == "quit" || cmd == "stop" || cmd == "exit") { Signal(QuitEventName); return 0; }
         if (cmd == "do" || cmd == "feed" || cmd == "show" || cmd == "hide" || cmd == "pomo")
         {

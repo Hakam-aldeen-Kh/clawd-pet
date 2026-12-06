@@ -1,6 +1,6 @@
 # Clawd
 
-A pixel-art desktop pet for Windows that lives above your taskbar and follows your Claude Code sessions.
+A pixel-art desktop pet for Windows that lives above your taskbar and follows your coding-agent sessions (Claude Code, Cursor, DeepSeek, and Codex).
 
 ## What it does
 
@@ -42,6 +42,8 @@ Run `ClawdPet-Setup.exe` (from a release, or `dist\` after `release.ps1`). It op
 4. adds hooks and a status line to `~/.claude/settings.json` (a backup is saved as `settings.json.bak-clawdpet`),
 5. starts it with Windows (optional).
 
+Link **Cursor**, **DeepSeek**, or **Codex** afterwards from Settings → **حالة الوكيل** (pick the agent, read the short guide, then Connect). Connecting one agent does not remove the others. Uninstall clears Clawd hooks from all of them.
+
 `ClawdPet-Setup.exe /S` installs silently with the same defaults. Running setup again updates the app in place.
 
 **Your pet's data is kept.** Its level, XP, collection, settings and history live in `%LOCALAPPDATA%\ClawdPet` (`config.txt`, `history.txt`). They survive reinstalls and updates, and uninstalling keeps them unless you tick "delete its data", so a reinstall brings the same pet back. `config.txt` is written atomically with the previous copy kept as `config.txt.bak`.
@@ -72,15 +74,25 @@ builds `dist\ClawdPet-Setup.exe` and `dist\SHA256SUMS.txt`, and prints the `gh r
 | `ClawdPet.exe do seek` / `do snowball` | start hide & seek / give it a snowball (`do plane`, `do friend`, `do find`, ... work too) |
 | `ClawdPet.exe do what` | show the "what did Claude do?" summary of the last finished session |
 | `ClawdPet.exe pomo` | start / stop a pomodoro |
-| `ClawdPet.exe hook` | Claude Code hook entry point (reads JSON from stdin) |
-| `ClawdPet.exe statusline` | Claude Code status line entry point |
+| `ClawdPet.exe hook` | agent hook entry point (reads JSON from stdin) |
+| `ClawdPet.exe statusline` | status line entry point (Claude / DeepSeek plan limits) |
+
+## Supported agents
+
+| Agent | Config Clawd writes | Notes |
+|---|---|---|
+| Claude Code | `~/.claude/settings.json` | Default on install; hooks + statusLine; optional approve-from-pet |
+| Cursor | `~/.cursor/hooks.json` | User hooks; moods/sessions; approvals stay in Cursor for now |
+| DeepSeek | `~/.deepseeker-code/settings.json` | Hooks + statusLine when available |
+| Codex | `~/.codex/hooks.json` | Trust Clawd’s hooks via `/hooks` in Codex before they run |
 
 ## Source layout
 
 | File | |
 |---|---|
 | `src/Program.cs` | entry point and commands |
-| `src/Hooks.cs` | Claude Code hooks, session files, settings.json installer |
+| `src/Hooks.cs` | hook runtime, session files, event normalization |
+| `src/Providers.cs` | Claude / Cursor / DeepSeek / Codex installers |
 | `src/Approve.cs` | answering permission requests from the bubble |
 | `src/PetMore.cs` | shortcuts, session quick actions, turn summary popup, update prompts |
 | `src/Fun.cs` | the newer actions, reactions to Claude, holidays, weather, collection, friend, snowball, hide & seek |

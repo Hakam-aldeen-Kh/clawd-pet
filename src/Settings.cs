@@ -273,7 +273,7 @@ class SettingsForm : Form
             sideInfo.Invalidate();
         });
 
-        string[] names = { "عام", "الشكل", "الحركات", "حالة Claude", "الاستهلاك", "تركيز", "حالته", "الأسبوع", "الأصوات", "مجموعته" };
+        string[] names = { "عام", "الشكل", "الحركات", "حالة الوكيل", "الاستهلاك", "تركيز", "حالته", "الأسبوع", "الأصوات", "مجموعته" };
         string[] glyphs = { "⚙", "✿", "✦", "✻", "▤", "◷", "♥", "▦", "♪", "❖" };
         int y = Theme.Px(224);
         for (int i = 0; i < names.Length; i++)
@@ -558,32 +558,81 @@ class SettingsForm : Form
     Panel BuildStatus()
     {
         int y, x, w;
-        Panel p = NewPage("حالة Claude", "كيف بيخبرك شو عم يعمل Claude Code", out y, out x, out w);
+        Panel p = NewPage("حالة الوكيل", "كيف بيخبرك شو عم يعمل Claude و Cursor و غيرن", out y, out x, out w);
+
+        HookProvider selected = Providers.Parse(cfg.HookProvider);
+        SegmentRow provider = Put(p, new SegmentRow("الوكيل", Providers.ShortNames, (int)selected), x, ref y, w, Theme.Px(10));
+        HintBox guide = Put(p, new HintBox(Providers.Guide(selected), 88), x, ref y, w, Theme.Px(10));
+        SectionLabel linked = Put(p, new SectionLabel(""), x, ref y, w, Theme.Px(6));
 
         ActionCard hooks = Put(p, new ActionCard(), x, ref y, w, Theme.Px(14));
+        ToggleRow ap = null;
+        SegmentRow aw = null;
+
+        Action updApprove = () =>
+        {
+            HookProvider cur = Providers.Parse(cfg.HookProvider);
+            bool ok = Providers.SupportsApprove(cur);
+            if (ap != null)
+            {
+                ap.Enabled = ok;
+                ap.Hint = ok
+                    ? "اسمح / ارفض للأذونات، وخيارات الأسئلة كأزرار. إذا ما كبست، بيرجع يسألك بالترمينال بعد المهلة"
+                    : "هالميزة لـ Claude Code و Codex بس. الموافقات بتضل جوا " + Providers.DisplayName(cur);
+                ap.Invalidate();
+            }
+            if (aw != null) { aw.Enabled = ok; aw.Invalidate(); }
+        };
+
         Action updHooks = () =>
         {
-            bool on = pet.HooksInstalled();
-            hooks.Title = on ? "مربوط مع Claude Code ✓" : "مش مربوط مع Claude Code";
-            hooks.Hint = on ? (HookInstaller.StatusLineInstalled() ? "بيعرف حالة الجلسات وحدود الخطة" : "بيعرف حالة الجلسات · اكبس «اربط» كمان مرة لحدود الخطة")
-                            : "اربطه ليتابع جلساتك وحدود الخطة (hooks + statusLine)";
-            hooks.Dot = on ? Theme.Green : Theme.Red;
-            bool full = on && HookInstaller.StatusLineInstalled();
+            HookProvider cur = Providers.Parse(cfg.HookProvider);
+            bool on = Providers.IsInstalled(cur);
+            bool full = Providers.IsFullyInstalled(cur);
+            string name = Providers.DisplayName(cur);
+            hooks.Title = full ? ("مربوط مع " + name + " ✓") : (on ? ("مربوط جزئياً مع " + name) : ("مش مربوط مع " + name));
+            if (full) hooks.Hint = Providers.SupportsStatusLine(cur) ? "بيعرف حالة الجلسات وحدود الخطة" : "بيعرف حالة الجلسات";
+            else if (on && Providers.SupportsStatusLine(cur)) hooks.Hint = "بيعرف حالة الجلسات · اكبس «اربط» كمان مرة لحدود الخطة";
+            else hooks.Hint = "اربطه ليتابع جلسات هالوكيل";
+            hooks.Dot = full ? Theme.Green : (on ? Theme.Accent : Theme.Red);
             hooks.Button.Text = full ? "افصل" : "اربط";
-            hooks.Button.Primary = !on;
+            hooks.Button.Primary = !full;
             hooks.Invalidate(); hooks.Button.Invalidate();
+            string summary = Providers.ConnectedSummary();
+            linked.Text = summary == "" ? "ما في وكيل مربوط لهلق" : ("مربوط: " + summary);
+            linked.Invalidate();
+            guide.Text = Providers.Guide(cur);
+            guide.Invalidate();
+            updApprove();
         };
         updHooks();
         refreshers.Add(updHooks);
+        provider.Changed += (s, e) =>
+        {
+            cfg.HookProvider = Providers.Id((HookProvider)provider.Selected);
+            Changed();
+            updHooks();
+        };
         hooks.Button.Click += (s, e) =>
         {
-            bool on = pet.HooksInstalled() && HookInstaller.StatusLineInstalled();
-            string q = on ? "بدك تشيل ربط Clawd من إعدادات Claude Code؟"
-                          : "رح ضيف hooks لـ ~/.claude/settings.json لحتى يعرف حالة Claude Code.\nبتنعمل نسخة احتياطية settings.json.bak-clawdpet\n\nمنكمل؟";
+            HookProvider cur = Providers.Parse(cfg.HookProvider);
+            bool full = Providers.IsFullyInstalled(cur);
+            string name = Providers.DisplayName(cur);
+            string q = full
+                ? ("بدك تشيل ربط Clawd من " + name + "؟\nما بيتأثر باقي الوكلاء.")
+                : Providers.ConnectPrompt(cur);
             if (MessageBox.Show(this, q, "Clawd", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1,
                 MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign) != DialogResult.Yes) return;
-            if (on) HookInstaller.Remove(); else HookInstaller.Install(Application.ExecutablePath);
+            if (full) Providers.Remove(cur);
+            else if (!Providers.Install(cur, Application.ExecutablePath)) return;
             updHooks();
+            if (!full && Providers.IsFullyInstalled(cur))
+                MessageBox.Show(this, "تم الربط مع " + name + " ✓\n" +
+                    (cur == HookProvider.Codex ? "لا تنسى /hooks وtrust جوا Codex." :
+                     cur == HookProvider.Cursor ? "أعد تشغيل الـ Agent في Cursor." :
+                     "أعد تشغيل جلسات " + name + " المفتوحة."),
+                    "Clawd", MessageBoxButtons.OK, MessageBoxIcon.Information,
+                    MessageBoxDefaultButton.Button1, MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign);
         };
 
         SegmentRow wb = Put(p, new SegmentRow("فقاعة وقت الشغل", new[] { "كاملة", "مختصرة", "بس الدولاب" }, cfg.WorkBubble), x, ref y, w, Theme.Px(8));
@@ -591,20 +640,28 @@ class SettingsForm : Form
         SegmentRow dh = Put(p, new SegmentRow("فقاعة «خلصت» بتضل", new[] { "10 ثواني", "30 ثانية", "لحتى اكبس عليها" }, cfg.DoneHold), x, ref y, w, Theme.Px(14));
         dh.Changed += (s, e) => { cfg.DoneHold = dh.Selected; Changed(); };
 
-        // answering permissions from the bubble changes Claude Code's hooks, so they are written again
-        Action rehook = () => { cfg.Save(); if (pet.HooksInstalled()) HookInstaller.Install(Application.ExecutablePath); };
-        ToggleRow ap = Put(p, Toggle("جاوب من الفقاعة",
-            "اسمح / ارفض للأذونات، وخيارات أسئلة Claude كأزرار. إذا ما كبست، بيرجع يسألك بالترمينال بعد المهلة",
+        // answering permissions from the bubble rewrites hooks for providers that support it
+        Action rehook = () =>
+        {
+            cfg.Save();
+            string exe = Application.ExecutablePath;
+            foreach (HookProvider hp in Providers.All)
+                if (Providers.SupportsApprove(hp) && Providers.IsInstalled(hp))
+                    Providers.Install(hp, exe);
+        };
+        ap = Put(p, Toggle("جاوب من الفقاعة",
+            "اسمح / ارفض للأذونات، وخيارات الأسئلة كأزرار. إذا ما كبست، بيرجع يسألك بالترمينال بعد المهلة",
             cfg.ApproveFromPet, v => { cfg.ApproveFromPet = v; rehook(); }), x, ref y, w, Theme.Px(8));
-        SegmentRow aw = Put(p, new SegmentRow("مهلة الأزرار", new[] { "15 ثانية", "30 ثانية", "دقيقة" }, cfg.ApproveWait), x, ref y, w, Theme.Px(8));
+        aw = Put(p, new SegmentRow("مهلة الأزرار", new[] { "15 ثانية", "30 ثانية", "دقيقة" }, cfg.ApproveWait), x, ref y, w, Theme.Px(8));
         aw.Changed += (s, e) => { cfg.ApproveWait = aw.Selected; Changed(); rehook(); };
+        updApprove();
         Grid(p, new Control[] {
-            Toggle("دولاب التفكير", "ترس فوق راسه لما Claude عم يفكّر", cfg.On("thinking"), v => cfg.Set("thinking", v)),
+            Toggle("دولاب التفكير", "ترس فوق راسه لما الوكيل عم يفكّر", cfg.On("thinking"), v => cfg.Set("thinking", v)),
             Toggle("يتفاعل مع الأخطاء", "بيطلع منه دخان لما أمر يفشل", cfg.On("errors"), v => cfg.Set("errors", v)),
             Toggle("احتفال على قد الشغلة", "الشغل الطويل احتفال أكبر ورقصة", cfg.On("bigparty"), v => cfg.Set("bigparty", v)),
             Toggle("يركض بين الكمبيوترات", "لما في ٣ جلسات أو أكتر شغّالين", cfg.On("busy"), v => cfg.Set("busy", v)),
         }, x, ref y, w, Theme.Px(10));
-        Put(p, Toggle("نبّهني قبل ما أوصل للحد", "لما حد الـ 5 ساعات أو الأسبوعي يقطع 80% و95%", cfg.LimitWarn, v => cfg.LimitWarn = v), x, ref y, w, Theme.Px(14));
+        Put(p, Toggle("نبّهني قبل ما أوصل للحد", "لما حد الـ 5 ساعات أو الأسبوعي يقطع 80% و95% (Claude / DeepSeek)", cfg.LimitWarn, v => cfg.LimitWarn = v), x, ref y, w, Theme.Px(14));
 
         Grid(p, new Control[] {
             Toggle("صوت لما يخلص", null, cfg.SoundDone, v => cfg.SoundDone = v),

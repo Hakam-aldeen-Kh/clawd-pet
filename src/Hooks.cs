@@ -9,7 +9,6 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
-using System.Windows.Forms;
 
 // ---------------------------------------------------------------- sessions
 
@@ -116,6 +115,51 @@ static class Hook
         return "";
     }
 
+    static string FirstStr(Dictionary<string, object> d, params string[] keys)
+    {
+        foreach (string k in keys)
+        {
+            string v = Str(d, k);
+            if (v != "") return v;
+        }
+        return "";
+    }
+
+    /// Map Cursor camelCase (and a few aliases) onto Claude-style PascalCase events.
+    static string NormalizeEvent(string ev)
+    {
+        if (string.IsNullOrEmpty(ev)) return "";
+        switch (ev)
+        {
+            case "sessionStart": return "SessionStart";
+            case "sessionEnd": return "SessionEnd";
+            case "preToolUse": return "PreToolUse";
+            case "postToolUse": return "PostToolUse";
+            case "postToolUseFailure": return "PostToolUseFailure";
+            case "beforeSubmitPrompt": return "UserPromptSubmit";
+            case "userPromptSubmit": return "UserPromptSubmit";
+            case "stop": return "Stop";
+            case "subagentStart": return "SubagentStart";
+            case "subagentStop": return "SubagentStop";
+            case "permissionRequest": return "PermissionRequest";
+            case "notification": return "Notification";
+            default: return ev;
+        }
+    }
+
+    static Dictionary<string, object> Dict(Dictionary<string, object> d, params string[] keys)
+    {
+        foreach (string k in keys)
+        {
+            if (d != null && d.ContainsKey(k))
+            {
+                Dictionary<string, object> nested = d[k] as Dictionary<string, object>;
+                if (nested != null) return nested;
+            }
+        }
+        return null;
+    }
+
     internal static string ReadStdin(int ms)
     {
         string result = "";
@@ -208,10 +252,11 @@ static class Hook
                     if (!d.ContainsKey(m.Groups[1].Value)) d[m.Groups[1].Value] = m.Groups[2].Value.Replace("\\\\", "\\");
             }
 
-            string ev = Str(d, "hook_event_name");
-            if (ev == "" && args.Length > 1) ev = args[1];
+            string ev = NormalizeEvent(FirstStr(d, "hook_event_name", "hookEventName"));
+            if (ev == "" && args.Length > 1 && args[1] != "ask") ev = NormalizeEvent(args[1]);
             StringBuilder sb = new StringBuilder();
-            foreach (char c in Str(d, "session_id")) if (char.IsLetterOrDigit(c) || c == '-' || c == '_') sb.Append(c);
+            foreach (char c in FirstStr(d, "session_id", "sessionId", "conversation_id", "conversationId"))
+                if (char.IsLetterOrDigit(c) || c == '-' || c == '_') sb.Append(c);
             string sid = sb.Length > 0 ? sb.ToString() : "default";
 
             Directory.CreateDirectory(Paths.Sessions);
@@ -224,9 +269,8 @@ static class Hook
             }
 
             string state = null, detail = "", toolSum = null, question = null, err = null;
-            string tool = Str(d, "tool_name");
-            Dictionary<string, object> ti = null;
-            if (d != null && d.ContainsKey("tool_input")) ti = d["tool_input"] as Dictionary<string, object>;
+            string tool = FirstStr(d, "tool_name", "toolName");
+            Dictionary<string, object> ti = Dict(d, "tool_input", "toolInput");
             if (ev == "PreToolUse" && args.Length > 1 && args[1] == "ask")
             {
                 // the extra AskUserQuestion hook (opt-in): answers the question from the pet's bubble
@@ -248,8 +292,7 @@ static class Hook
                 case "SubagentStart":
                 case "SubagentStop":
                     {
-                        string aid = Str(d, "agent_id");
-                        if (aid == "") aid = Str(d, "agent_type");
+                        string aid = FirstStr(d, "agent_id", "agentId", "agent_type", "agentType", "subagent_type", "subagentType");
                         Locked(sid, () => UpdateAgents(file, aid.Replace(",", "_"), ev == "SubagentStart"));
                         return 0;
                     }
@@ -339,10 +382,17 @@ static class Hook
             Sess s = new Sess();
             s.State = state;
             s.Ticks = now;
-            s.Cwd = Str(d, "cwd");
+            s.Cwd = FirstStr(d, "cwd", "working_directory", "workingDirectory");
+            if (s.Cwd == "" && d != null && d.ContainsKey("workspace_roots"))
+            {
+                IEnumerable roots = d["workspace_roots"] as IEnumerable;
+                if (roots != null)
+                    foreach (object root in roots)
+                        if (root is string && (string)root != "") { s.Cwd = (string)root; break; }
+            }
             if (s.Cwd == "" && prev != null) s.Cwd = prev.Cwd;
             s.Detail = detail;
-            s.Transcript = Str(d, "transcript_path");
+            s.Transcript = FirstStr(d, "transcript_path", "transcriptPath");
             if (s.Transcript == "" && prev != null) s.Transcript = prev.Transcript;
             s.Tool = toolSum ?? (prev != null ? prev.Tool : "");
             s.Question = question ?? (prev != null ? prev.Question : "");
@@ -362,145 +412,6 @@ static class Hook
             s.Since = continuing ? prev.Since : now;
             s.Save(file);
         }
-    }
-}
-
-// ---------------------------------------------------------------- hook installer
-
-static class HookInstaller
-{
-    static readonly string[] Events = { "SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Notification", "Stop",
-                                        "SubagentStart", "SubagentStop", "SessionEnd" };
-
-    static Dictionary<string, object> LoadSettings(out string raw)
-    {
-        raw = File.Exists(Paths.ClaudeSettings) ? File.ReadAllText(Paths.ClaudeSettings, Encoding.UTF8) : "";
-        if (raw.Trim() == "") return new Dictionary<string, object>();
-        return new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(raw);
-    }
-
-    static bool IsOurs(object group)
-    {
-        Dictionary<string, object> g = group as Dictionary<string, object>;
-        if (g == null || !g.ContainsKey("hooks")) return false;
-        IEnumerable hs = g["hooks"] as IEnumerable;
-        if (hs == null) return false;
-        foreach (object h in hs)
-        {
-            Dictionary<string, object> hd = h as Dictionary<string, object>;
-            if (hd != null && hd.ContainsKey("command") && Convert.ToString(hd["command"]).IndexOf("ClawdPet.exe", StringComparison.OrdinalIgnoreCase) >= 0)
-                return true;
-        }
-        return false;
-    }
-
-    static void Strip(Dictionary<string, object> hooks)
-    {
-        List<string> keys = new List<string>(hooks.Keys);
-        foreach (string k in keys)
-        {
-            IEnumerable arr = hooks[k] as IEnumerable;
-            if (arr == null || hooks[k] is string || hooks[k] is IDictionary) continue;
-            ArrayList keep = new ArrayList();
-            foreach (object g in arr) if (!IsOurs(g)) keep.Add(g);
-            if (keep.Count == 0) hooks.Remove(k); else hooks[k] = keep;
-        }
-    }
-
-    static void Save(Dictionary<string, object> settings, string raw)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(Paths.ClaudeSettings));
-        if (raw != "") File.WriteAllText(Paths.ClaudeSettings + ".bak-clawdpet", raw, new UTF8Encoding(false));
-        StringBuilder sb = new StringBuilder();
-        Json.Write(sb, settings, 0);
-        sb.Append('\n');
-        File.WriteAllText(Paths.ClaudeSettings, sb.ToString(), new UTF8Encoding(false));
-    }
-
-    static bool OursStatusLine(Dictionary<string, object> settings)
-    {
-        Dictionary<string, object> sl = settings.ContainsKey("statusLine") ? settings["statusLine"] as Dictionary<string, object> : null;
-        return sl != null && sl.ContainsKey("command") &&
-               Convert.ToString(sl["command"]).IndexOf("ClawdPet.exe", StringComparison.OrdinalIgnoreCase) >= 0;
-    }
-
-    public static bool StatusLineInstalled()
-    {
-        try { string raw; return OursStatusLine(LoadSettings(out raw)); } catch { return false; }
-    }
-
-    public static bool Install(string exePath)
-    {
-        try
-        {
-            string raw;
-            Dictionary<string, object> settings = LoadSettings(out raw);
-            Dictionary<string, object> hooks = settings.ContainsKey("hooks") ? settings["hooks"] as Dictionary<string, object> : null;
-            if (hooks == null) { hooks = new Dictionary<string, object>(); settings["hooks"] = hooks; }
-            Strip(hooks);
-
-            string command = "\"" + exePath.Replace('\\', '/') + "\" hook";
-            Config cfg = Config.Load();
-            List<string> events = new List<string>(Events);
-            // answering permissions from the pet is opt-in: only then does Claude Code wait for the pet
-            if (cfg.ApproveFromPet) events.Add("PermissionRequest");
-            foreach (string ev in events)
-            {
-                Dictionary<string, object> h = new Dictionary<string, object>();
-                h["type"] = "command";
-                h["command"] = command;
-                h["timeout"] = ev == "PermissionRequest" ? Config.ApproveSeconds[cfg.ApproveWait] + 15 : 10;
-                Dictionary<string, object> group = new Dictionary<string, object>();
-                if (ev == "PreToolUse" || ev == "PostToolUse" || ev == "PostToolUseFailure" || ev == "PermissionRequest") group["matcher"] = "*";
-                group["hooks"] = new ArrayList { h };
-                ArrayList arr = hooks.ContainsKey(ev) ? hooks[ev] as ArrayList : null;
-                if (arr == null) { arr = new ArrayList(); hooks[ev] = arr; }
-                arr.Add(group);
-            }
-            if (cfg.ApproveFromPet)
-            {
-                // AskUserQuestion answered from the bubble: its own PreToolUse hook, which may wait for a click
-                Dictionary<string, object> h = new Dictionary<string, object>();
-                h["type"] = "command";
-                h["command"] = "\"" + exePath.Replace('\\', '/') + "\" hook ask";
-                h["timeout"] = Config.ApproveSeconds[cfg.ApproveWait] * 2 + 40;
-                Dictionary<string, object> group = new Dictionary<string, object>();
-                group["matcher"] = "AskUserQuestion";
-                group["hooks"] = new ArrayList { h };
-                ((ArrayList)hooks["PreToolUse"]).Add(group);
-            }
-            // status line: Claude Code hands it the plan limits; never replace someone else's status line
-            if (!settings.ContainsKey("statusLine") || OursStatusLine(settings))
-            {
-                Dictionary<string, object> sl = new Dictionary<string, object>();
-                sl["type"] = "command";
-                sl["command"] = "\"" + exePath.Replace('\\', '/') + "\" statusline";
-                sl["padding"] = 0;
-                settings["statusLine"] = sl;
-            }
-            Save(settings, raw);
-            return true;
-        }
-        catch (Exception ex) { MessageBox.Show("ClawdPet: could not update settings.json\n" + ex.Message); return false; }
-    }
-
-    public static bool Remove()
-    {
-        try
-        {
-            string raw;
-            Dictionary<string, object> settings = LoadSettings(out raw);
-            Dictionary<string, object> hooks = settings.ContainsKey("hooks") ? settings["hooks"] as Dictionary<string, object> : null;
-            if (OursStatusLine(settings)) settings.Remove("statusLine");
-            if (hooks != null)
-            {
-                Strip(hooks);
-                if (hooks.Count == 0) settings.Remove("hooks");
-            }
-            Save(settings, raw);
-            return true;
-        }
-        catch (Exception ex) { MessageBox.Show("ClawdPet: could not update settings.json\n" + ex.Message); return false; }
     }
 }
 
