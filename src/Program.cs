@@ -41,7 +41,7 @@ static class Paths
 
 static class Program
 {
-    public const string Version = "1.0.0";
+    public const string Version = "1.1.0";
     public const string QuitEventName = "Local\\ClawdPet_Quit_v1";
     public const string SettingsEventName = "Local\\ClawdPet_Settings_v1";
     public const string DoEventName = "Local\\ClawdPet_Do_v1";
