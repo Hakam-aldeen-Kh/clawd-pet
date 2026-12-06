@@ -282,9 +282,13 @@ static class Providers
         return sl != null && sl.ContainsKey("command") && CommandIsOurs(sl["command"]);
     }
 
-    static string HookCommand(string exePath)
+    static string HookCommand(HookProvider p, string exePath)
     {
-        return "\"" + exePath.Replace('\\', '/') + "\" hook";
+        string exe = exePath.Replace('\\', '/');
+        // Claude Code runs hooks through bash, which needs the quotes. Cursor and Codex may run them through
+        // PowerShell on Windows, where a quoted path is only a string and never runs: leave it bare when it can be.
+        if (p != HookProvider.Claude && exe.IndexOf(' ') < 0) return exe + " hook";
+        return "\"" + exe + "\" hook";
     }
 
     static string StatusCommand(string exePath)
@@ -314,7 +318,7 @@ static class Providers
         if (hooks == null) { hooks = new Dictionary<string, object>(); settings["hooks"] = hooks; }
         StripNested(hooks);
 
-        string command = HookCommand(exePath);
+        string command = HookCommand(p, exePath);
         Config cfg = Config.Load();
         List<string> events = new List<string>(p == HookProvider.Codex ? CodexEvents : ClaudeEvents);
         if (!withNotification) events.Remove("Notification");
@@ -397,7 +401,7 @@ static class Providers
         if (hooks == null) { hooks = new Dictionary<string, object>(); settings["hooks"] = hooks; }
         StripFlat(hooks);
 
-        string command = HookCommand(exePath);
+        string command = HookCommand(HookProvider.Cursor, exePath);
         foreach (string ev in CursorEvents)
         {
             Dictionary<string, object> h = new Dictionary<string, object>();
