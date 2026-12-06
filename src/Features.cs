@@ -542,7 +542,18 @@ partial class PetForm
                     if (!ballOn) { ChooseNext(); break; }
                     float center = px + W / 2f, d = bx - center;
                     float floor = FloorScreenY() - 1.6f * S;
-                    if (Math.Abs(d) > 3 * S)
+                    if (ballKickT > 0)
+                    {
+                        // the leg stays out for a moment after the kick
+                        ballKickT--;
+                        pose.Kick = ballKickT > 6 ? 2 : 3;
+                        pose.FaceLeft = dir < 0;
+                        pose.EyeDx = dir; pose.FreeEyes = false;
+                        pose.Eyes = Sprite.EyeHappy; pose.Mouth = Sprite.MouthO;
+                        pose.BodyDx = ballKickT > 6 ? dir : 0;
+                        pose.ArmL = dir > 0 ? -2 : 1; pose.ArmR = dir > 0 ? 1 : -2;
+                    }
+                    else if (Math.Abs(d) > 3 * S)
                     {
                         dir = Math.Sign(d);
                         px += dir * Speed() * 1.9f;
@@ -558,6 +569,7 @@ partial class PetForm
                         bvx = kdir * (0.9f + (float)rnd.NextDouble() * 0.9f) * S;
                         bvy = -(1.6f + (float)rnd.NextDouble() * 1.2f) * S;
                         ballKicks++;
+                        ballKickT = 12;
                         hopV = 0.9f * S;
                         Sfx("kick");
                         if (rnd.Next(3) == 0) Spawn(1, W / 2f - 3 * S, H - 12 * S - hop, 0, -0.3f * S / 3f, 30, Color.FromArgb(232, 64, 92));
