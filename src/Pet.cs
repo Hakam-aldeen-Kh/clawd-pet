@@ -11,12 +11,12 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 enum Act { Idle, Look, Walk, Run, Sit, Sleep, Yawn, Dance, Juggle, Read, Wave, Peek, Chase, Hiccup, Jump, Eat, Dizzy, Petted, ClimbWindow, JumpDown, Climb, Coffee, Ball,
-    Plane, Sneeze, Workout, Whistle, Pounce, Sulk, Hide, Friend, Find }
+    Plane, Sneeze, Workout, Whistle, Pounce, Sulk, Hide, Friend, Find, Kick, Hookah }
 
 class Particle
 {
     public float X, Y, VX, VY;
-    public int Life, MaxLife, Kind; // 0 confetti, 1 heart, 2 z, 3 !, 4 note, 5 dust, 7 crumb, 8 steam, 9 rain, 10 snow
+    public int Life, MaxLife, Kind; // 0 confetti, 1 heart, 2 z, 3 !, 4 note, 5 dust, 7 crumb, 8 steam, 9 rain, 10 snow, 11 smoke puff, 12 smoke ring
     public Color C;
 }
 
@@ -361,6 +361,8 @@ partial class PetForm : Form
             Item("اعمل طيارة ورق", () => Try(Act.Plane)),
             Item("اعطس", () => Try(Act.Sneeze)),
             Item("تمرّن", () => Try(Act.Workout)),
+            Item("اركل", () => Try(Act.Kick)),
+            Item("دخّن شيشة", () => Try(Act.Hookah)),
             Item("صفّر وتمشّى", () => Try(Act.Whistle)),
             Item("انقض عالماوس", () => Try(Act.Pounce)),
             Item("نادي صاحبك", () => Try(Act.Friend)),
@@ -1132,6 +1134,7 @@ partial class PetForm : Form
             if (p.Kind == 0 || p.Kind == 7) p.VY += 0.04f * S;
             if (p.Kind == 8 && p.Life < 10 && rnd.Next(3) == 0) { particles.RemoveAt(i); continue; }
             if (p.Kind == 4 || p.Kind == 10) p.X += (float)Math.Sin((p.MaxLife - p.Life) * 0.25) * 0.3f * S / 3f;
+            if (p.Kind == 11 || p.Kind == 12) { p.VX *= 0.97f; p.VY *= 0.985f; }   // smoke slows down as it spreads
             if (--p.Life <= 0 || p.Y > H) particles.RemoveAt(i);
         }
 
@@ -1732,6 +1735,32 @@ partial class PetForm : Form
                     case 7: g.FillRectangle(b, x, y, Math.Max(1, c / 2), Math.Max(1, c / 2)); break;
                     case 9: g.FillRectangle(b, x, y, Math.Max(1, c / 3), c * 2); break;
                     case 10: g.FillRectangle(b, x, y, Math.Max(1, c / 2), Math.Max(1, c / 2)); break;
+                    case 11: // smoke puff: grows and fades
+                    case 12: // smoke ring: a hollow square that widens and fades
+                        {
+                            int age = p.MaxLife - p.Life;
+                            float frac = p.Life / (float)p.MaxLife;
+                            int a = (int)(200 * Math.Min(1f, frac * 1.6f) * Math.Min(1f, age / 4f + 0.25f));
+                            using (SolidBrush sb = new SolidBrush(Color.FromArgb(Math.Max(0, Math.Min(255, a)), p.C)))
+                            {
+                                if (p.Kind == 11)
+                                {
+                                    int s = c * 2 + (int)(age * 0.12f * c);
+                                    g.FillRectangle(sb, x - s / 2, y - s / 2, s, s);
+                                    g.FillRectangle(sb, x - s / 2 - c / 2, y - s / 4, s / 2, s / 2);
+                                    g.FillRectangle(sb, x + s / 4, y - s / 2 - c / 2, s / 2, s / 2);
+                                }
+                                else
+                                {
+                                    int s = c * 3 + (int)(age * 0.35f * c), t = Math.Max(1, c / 2);
+                                    g.FillRectangle(sb, x - s / 2, y - s / 3, s, t);
+                                    g.FillRectangle(sb, x - s / 2, y + s / 3 - t, s, t);
+                                    g.FillRectangle(sb, x - s / 2, y - s / 3, t, s * 2 / 3);
+                                    g.FillRectangle(sb, x + s / 2 - t, y - s / 3, t, s * 2 / 3);
+                                }
+                            }
+                            break;
+                        }
                     case 8: // steam
                         {
                             int sx = x + (int)(Math.Sin((p.MaxLife - p.Life) * 0.3) * c);

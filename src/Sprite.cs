@@ -66,11 +66,12 @@ static class Skins
 class Pose
 {
     public int Leg, ArmL, ArmR, Eyes, EyeDx, EyeDy, Mouth, BodyDx, Prop, PropFrame;
+    public int Kick;   // 0 none, 1 wind-up (leg drawn back), 2 kick straight out, 3 high kick; towards FaceLeft
     public bool Sit, Dangle, FaceLeft, FreeEyes, Moving;
 
     public void Reset()
     {
-        Leg = ArmL = ArmR = Eyes = EyeDx = EyeDy = Mouth = BodyDx = Prop = PropFrame = 0;
+        Leg = ArmL = ArmR = Eyes = EyeDx = EyeDy = Mouth = BodyDx = Prop = PropFrame = Kick = 0;
         Sit = Dangle = FaceLeft = Moving = false;
         FreeEyes = true;
     }
@@ -87,14 +88,17 @@ static class Sprite
 
     public const int EyeOpen = 0, EyeClosed = 1, EyeHappy = 2, EyeDizzy = 3, EyeSad = 4, EyeHeart = 5, EyeWide = 6;
     public const int MouthNone = 0, MouthO = 1, MouthSmile = 2, MouthSmall = 3;
-    public const int PropNone = 0, PropLaptop = 1, PropBook = 2, PropCookie = 3, PropBalls = 4, PropMug = 5, PropPlane = 6, PropUmbrella = 7;
+    public const int PropNone = 0, PropLaptop = 1, PropBook = 2, PropCookie = 3, PropBalls = 4, PropMug = 5, PropPlane = 6, PropUmbrella = 7, PropHookah = 8;
 
     static Graphics G;
     static float X0, Y0;
     static int S;
 
+    static bool Mir;   // draw mirrored (a prop on the left side instead of the right)
+
     static void F(Color c, double cx, double cy, double w, double h)
     {
+        if (Mir) cx = 12 - cx - w;
         int x = (int)Math.Round(X0 + cx * S), y = (int)Math.Round(Y0 + cy * S);
         int x2 = (int)Math.Round(X0 + (cx + w) * S), y2 = (int)Math.Round(Y0 + (cy + h) * S);
         if (x2 <= x) x2 = x + 1;
@@ -115,8 +119,11 @@ static class Sprite
         if (!p.Sit)
         {
             int[] legs = { 2, 4, 7, 9 };
+            // the leg on the side it kicks to is drawn separately below
+            int kickLeg = p.Kick > 0 ? (p.FaceLeft ? 0 : 3) : -1;
             for (int i = 0; i < 4; i++)
             {
+                if (i == kickLeg) continue;
                 double len = p.Dangle ? 3 : 2;
                 if (p.Leg == 1 && (i == 0 || i == 2)) len = 1;
                 if (p.Leg == 2 && (i == 1 || i == 3)) len = 1;
@@ -124,6 +131,8 @@ static class Sprite
                 F(sk.Body, legs[i], 6, 1, len);
             }
         }
+
+        if (p.Kick > 0 && !p.Sit) DrawKickLeg(sk, p);
 
         // torso + arms
         F(sk.Body, 2, 0, 8, 6);
@@ -144,6 +153,32 @@ static class Sprite
 
         DrawAccessory(sk, acc, p, e1, e2, frame);
         DrawProp(sk, p, frame);
+    }
+
+    /// The kicking leg (cells are drawn for a kick to the right and mirrored for the left; the foot is the darker tip).
+    static void DrawKickLeg(Skin sk, Pose p)
+    {
+        bool left = p.FaceLeft;
+        Action<Color, double, double, double, double> K = (c, x, y, w, h) => F(c, left ? 12 - x - w : x, y, w, h);
+        switch (p.Kick)
+        {
+            case 1:   // wind-up: knee pulled up, foot tucked behind
+                K(sk.Body, 9, 6, 1, 1);
+                K(sk.Body, 8, 7, 2, 1);
+                K(sk.Shade, 8, 7, 1, 1);
+                break;
+            case 2:   // kick: the leg straight out at hip height
+                K(sk.Body, 9, 6, 1, 1);
+                K(sk.Body, 10, 6, 3, 1);
+                K(sk.Shade, 13, 5.5, 1, 2);
+                break;
+            default:  // high kick: the leg swung up and out
+                K(sk.Body, 9, 6, 1, 1);
+                K(sk.Body, 10, 5.5, 2, 1);
+                K(sk.Body, 12, 4, 1, 2.5);
+                K(sk.Shade, 12, 3, 2, 1);
+                break;
+        }
     }
 
     static void DrawEye(Skin sk, int mode, int e, double ey, bool left)
@@ -378,6 +413,44 @@ static class Sprite
                     F(a, 1.5, -4, 9, 0.75);
                     F(b, 4, -4.5, 4, 0.5);
                     F(pole, 5.75, -5, 0.5, 0.5);
+                    break;
+                }
+            case PropHookah: // a hookah on the floor to the right, its hose running to the pet's mouth (PropFrame 1 = bubbling)
+                {
+                    Mir = p.FaceLeft;            // FaceLeft puts the hookah on the left
+                    double gy = p.Sit ? 6 : 8;   // the floor, in this pose's cells
+                    Color glass = Color.FromArgb(168, 214, 232), water = Color.FromArgb(104, 170, 208), metal = Color.FromArgb(120, 122, 134);
+                    Color gold = Color.FromArgb(226, 176, 64), clay = Color.FromArgb(188, 98, 62);
+                    Color hoseA = Color.FromArgb(176, 44, 66), hoseB = Color.FromArgb(232, 190, 90);
+                    // glass base with water, and a gold collar
+                    F(glass, 13, gy - 4, 4, 4);
+                    F(water, 13, gy - 2.25, 4, 2.25);
+                    F(Color.FromArgb(240, 248, 252), 13.5, gy - 3.5, 0.5, 1.5);
+                    F(gold, 13.5, gy - 4.5, 3, 0.5);
+                    if (p.PropFrame == 1)
+                        for (int i = 0; i < 3; i++)
+                        {
+                            double ph = ((frame * 2 + i * 7) % 20) / 20.0;
+                            F(Color.FromArgb(226, 242, 250), 13.75 + i, gy - 0.75 - ph * 3, 0.5, 0.5);
+                        }
+                    // stem, tray, clay bowl, foil and glowing coal
+                    F(metal, 14.5, gy - 7.5, 1, 3);
+                    F(gold, 14.25, gy - 6, 1.5, 0.5);
+                    F(gold, 13.25, gy - 8, 3.5, 0.5);
+                    F(clay, 14, gy - 9.25, 2, 1.25);
+                    F(clay, 13.5, gy - 9.75, 3, 0.5);
+                    F(Color.FromArgb(190, 192, 198), 13.75, gy - 10.25, 2.5, 0.5);
+                    bool fl = (frame / 6) % 2 == 0;
+                    F(fl ? Color.FromArgb(255, 150, 48) : Color.FromArgb(226, 84, 40), 14.25, gy - 10.5, 1, 0.5);
+                    F(fl ? Color.FromArgb(226, 84, 40) : Color.FromArgb(255, 150, 48), 15.25, gy - 10.5, 1, 0.5);
+                    // striped hose: out of the base, over to the cheek, a gold mouthpiece at the mouth
+                    double hy = gy - 3.25, my = 4;
+                    int n = 0;
+                    for (double hx = 11.5; hx < 13; hx += 0.5, n++) F(n % 2 == 0 ? hoseA : hoseB, hx, hy, 0.5, 0.5);
+                    for (double vy = Math.Min(hy, my); vy <= Math.Max(hy, my); vy += 0.5, n++) F(n % 2 == 0 ? hoseA : hoseB, 11.5, vy, 0.5, 0.5);
+                    for (double hx = 11; hx >= 7.5; hx -= 0.5, n++) F(n % 2 == 0 ? hoseA : hoseB, hx, my, 0.5, 0.5);
+                    F(gold, 7, 3.75, 0.75, 1);
+                    Mir = false;
                     break;
                 }
             case PropBalls:
