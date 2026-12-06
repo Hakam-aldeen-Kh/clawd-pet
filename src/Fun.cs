@@ -168,11 +168,20 @@ partial class PetForm
 
     // ================================================================ choosing actions
 
+    const int HookahCycle = 110;   // ticks of one puff on the hookah
+    const int KickLen = 30;   // ticks of one kick
+    int kickDir;              // which way the first kick of Act.Kick goes
+    int hookahDir = 1;        // which side the hookah stands on (1 right, -1 left)
+    int ballKickT;            // ticks left of the leg showing out after kicking the ball
+
     void FunWeights(Dictionary<Act, double> w)
     {
         Mood m = CurrentMood();
         w[Act.Sneeze] = 1;
         w[Act.Workout] = 1;
+        w[Act.Kick] = m == Mood.Happy ? 3 : m == Mood.Sleepy ? 0 : 1.5;
+        int hr = DateTime.Now.Hour;
+        w[Act.Hookah] = hr >= 18 || hr < 2 ? 4 : 1;   // mostly in the evening
         if (Cfg.Still) return;
         w[Act.Whistle] = m == Mood.Happy ? 6 : m == Mood.Bored || m == Mood.Sleepy ? 0 : 3;
         if (onPlatform) return;
@@ -188,6 +197,8 @@ partial class PetForm
             case Act.Plane: return "plane";
             case Act.Sneeze: return "sneeze";
             case Act.Workout: return "workout";
+            case Act.Kick: return "kick";
+            case Act.Hookah: return "hookah";
             case Act.Whistle: return "whistle";
             case Act.Pounce: return "pounce";
             default: return null;
@@ -201,6 +212,8 @@ partial class PetForm
             case Act.Plane: actLen = 2000; break;
             case Act.Sneeze: actLen = 80; Think("آ… آآ…", 44); break;
             case Act.Workout: actLen = 300; Think("يلا نتمرّن!", 40); break;
+            case Act.Kick: actLen = 3 * KickLen + 14; break;
+            case Act.Hookah: actLen = 3 * HookahCycle + 10; Think("تفاحتين… ع مهلي", 60); break;
             case Act.Whistle: actLen = 2000; PickTarget(Theme.Px(320)); break;
             case Act.Pounce: actLen = 400; break;
             case Act.Sulk: actLen = 80; break;
@@ -321,6 +334,94 @@ partial class PetForm
                     ChooseNext();
                 }
                 break;
+
+            case Act.Kick:
+                {
+                    // three kicks in the air: right, left, then a high one; each is wind-up, strike, hold, recover
+                    int k = Math.Min(2, actT / KickLen), t = actT - k * KickLen;
+                    if (actT == 0) kickDir = dir;
+                    int kd = k == 1 ? -kickDir : kickDir;
+                    bool high = k == 2;
+                    if (actT == 2) Think("هيّا!", 36);
+                    pose.FreeEyes = false;
+                    pose.FaceLeft = kd < 0; pose.EyeDx = kd;
+                    if (t < 10)
+                    {
+                        pose.Kick = 1; pose.BodyDx = -kd;
+                        pose.Eyes = Sprite.EyeWide; pose.Mouth = Sprite.MouthSmall;
+                    }
+                    else if (t < 22)
+                    {
+                        pose.Kick = high ? 3 : 2; pose.BodyDx = kd;
+                        pose.Eyes = Sprite.EyeHappy; pose.Mouth = Sprite.MouthO;
+                        if (t == 10)
+                        {
+                            hopV = (high ? 1.1f : 0.5f) * S;
+                            Sfx("kick");
+                            float fx0 = W / 2f + kd * 7.5f * S, fy0 = H - (high ? 4f : 1.5f) * S - hop;
+                            for (int i = 0; i < 6; i++)
+                                Spawn(5, fx0, fy0, kd * (0.4f + (float)rnd.NextDouble() * 0.8f) * S, ((float)rnd.NextDouble() - 0.6f) * 0.5f * S, 16, Color.FromArgb(200, 195, 185));
+                            Spawn(3, fx0 + kd * 2 * S, fy0 - 2 * S, 0, -0.15f * S, 24, Color.FromArgb(246, 204, 72));
+                        }
+                    }
+                    // an arm on the other side swings up for balance
+                    if (t < 22)
+                    {
+                        if (kd > 0) { pose.ArmL = t < 10 ? -1 : -2; pose.ArmR = 1; }
+                        else { pose.ArmR = t < 10 ? -1 : -2; pose.ArmL = 1; }
+                    }
+                    if (actT >= actLen)
+                    {
+                        Cfg.Energy = Config.Clamp(Cfg.Energy - 2);
+                        Cfg.Happy = Config.Clamp(Cfg.Happy + 3);
+                        AddXp(1);
+                        if (rnd.Next(2) == 0) Think("ضربة قاضية!", 45);
+                        ChooseNext();
+                    }
+                    break;
+                }
+
+            case Act.Hookah:
+                {
+                    // sits by a hookah and repeats: waits, breathes in (it bubbles), holds it, then blows the smoke out
+                    int t = actT % HookahCycle, n = actT / HookahCycle;
+                    // the hookah stands on the right, or on the left when the screen's edge is too close on the right
+                    if (actT == 0) hookahDir = wa.Right - (px + W / 2f) > 13 * S + Theme.Px(40) ? 1 : -1;
+                    int hd = hookahDir;
+                    pose.Sit = true; pose.FreeEyes = false;
+                    pose.Prop = Sprite.PropHookah;
+                    pose.FaceLeft = hd < 0;
+                    pose.ArmL = pose.ArmR = 1;
+                    pose.EyeDx = hd;
+                    float mx = W / 2f, my = H - 2.5f * S - hop;   // the mouth
+                    if (t < 30) { pose.Eyes = Sprite.EyeOpen; }
+                    else if (t < 58)
+                    {
+                        pose.PropFrame = 1;
+                        pose.Eyes = Sprite.EyeClosed; pose.Mouth = Sprite.MouthSmall;
+                        if (t == 32 || t == 40 || t == 48) Sfx("pop");
+                    }
+                    else if (t < 72) { pose.Eyes = Sprite.EyeHappy; }
+                    else
+                    {
+                        pose.Eyes = Sprite.EyeHappy; pose.Mouth = Sprite.MouthO;
+                        if (t < 96 && t % 3 == 0)
+                            Spawn(11, mx - hd * 2 * S, my, -hd * (0.08f + (float)rnd.NextDouble() * 0.2f) * S, -(0.12f + (float)rnd.NextDouble() * 0.15f) * S, 55, Color.FromArgb(226, 228, 234));
+                        if (t == 76 && n % 2 == 0)
+                            Spawn(12, mx - hd * 2 * S, my - S, -hd * 0.14f * S, -0.1f * S, 70, Color.FromArgb(236, 238, 242));
+                    }
+                    // a thin wisp from the bowl all along
+                    if (actT % 16 == 0) Spawn(8, mx + hd * 9.25f * S, H - 10.9f * S - hop, 0, -0.06f * S, 40, Color.FromArgb(200, 200, 205));
+                    if (actT >= actLen)
+                    {
+                        Think("الله! صفا الدماغ", 50);
+                        Cfg.Energy = Config.Clamp(Cfg.Energy + 2);
+                        Cfg.Happy = Config.Clamp(Cfg.Happy + 6);
+                        AddXp(2);
+                        ChooseNext();
+                    }
+                    break;
+                }
 
             case Act.Whistle:
                 if (actT == 2) Think("♪ فيو فيو ♪", 50);
