@@ -5,7 +5,7 @@
 //   ClawdPet.exe                 run the pet (single instance)
 //   ClawdPet.exe settings        open the settings window of the running pet
 //   ClawdPet.exe quit            close the running pet
-//   ClawdPet.exe hook            agent hook mode (Claude / Cursor / DeepSeek / Codex; reads JSON from stdin)
+//   ClawdPet.exe hook            agent hook mode (Claude / Cursor / Codex; reads JSON from stdin)
 //   ClawdPet.exe install-hooks   add Claude Code hooks to ~/.claude/settings.json
 //   ClawdPet.exe remove-hooks    remove Clawd hooks from all supported agents
 

@@ -51,7 +51,7 @@ class Config
     // answer Claude Code's permission requests from the bubble (opt-in)
     public bool ApproveFromPet;
     public int ApproveWait = 1;
-    // which agent backend the settings page is showing (claude / cursor / deepseek / codex)
+    // which agent backend the settings page is showing (claude / cursor / codex)
     public string HookProvider = "claude";
     public static readonly int[] ApproveSeconds = { 15, 30, 60 };
     // all sounds off at once (the sound pack is kept for when they come back)

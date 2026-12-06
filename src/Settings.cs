@@ -579,7 +579,7 @@ class SettingsForm : Form
                 ap.Enabled = ok;
                 ap.Hint = ok
                     ? "اسمح / ارفض للأذونات، وخيارات الأسئلة كأزرار. إذا ما كبست، بيرجع يسألك بالترمينال بعد المهلة"
-                    : "هالميزة لـ Claude Code و Codex بس. الموافقات بتضل جوا " + Providers.DisplayName(cur);
+                    : "هالميزة لـ Claude Code و Codex بس (Codex: الأذونات بس، بدون الأسئلة). الموافقات بتضل جوا " + Providers.DisplayName(cur);
                 ap.Invalidate();
             }
             if (aw != null) { aw.Enabled = ok; aw.Invalidate(); }
@@ -662,7 +662,7 @@ class SettingsForm : Form
             Toggle("احتفال على قد الشغلة", "الشغل الطويل احتفال أكبر ورقصة", cfg.On("bigparty"), v => cfg.Set("bigparty", v)),
             Toggle("يركض بين الكمبيوترات", "لما في ٣ جلسات أو أكتر شغّالين", cfg.On("busy"), v => cfg.Set("busy", v)),
         }, x, ref y, w, Theme.Px(10));
-        Put(p, Toggle("نبّهني قبل ما أوصل للحد", "لما حد الـ 5 ساعات أو الأسبوعي يقطع 80% و95% (Claude / DeepSeek)", cfg.LimitWarn, v => cfg.LimitWarn = v), x, ref y, w, Theme.Px(14));
+        Put(p, Toggle("نبّهني قبل ما أوصل للحد", "لما حد الـ 5 ساعات أو الأسبوعي يقطع 80% و95% (Claude بس)", cfg.LimitWarn, v => cfg.LimitWarn = v), x, ref y, w, Theme.Px(14));
 
         Grid(p, new Control[] {
             Toggle("صوت لما يخلص", null, cfg.SoundDone, v => cfg.SoundDone = v),

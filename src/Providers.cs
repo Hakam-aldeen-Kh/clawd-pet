@@ -1,4 +1,4 @@
-// Multi-provider hook installers: Claude Code, Cursor, DeepSeek, Codex.
+// Multi-provider hook installers: Claude Code, Cursor, Codex.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -7,19 +7,18 @@ using System.Text;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
-enum HookProvider { Claude = 0, Cursor = 1, DeepSeek = 2, Codex = 3 }
+enum HookProvider { Claude = 0, Cursor = 1, Codex = 2 }
 
 static class Providers
 {
-    public static readonly HookProvider[] All = { HookProvider.Claude, HookProvider.Cursor, HookProvider.DeepSeek, HookProvider.Codex };
-    public static readonly string[] ShortNames = { "Claude", "Cursor", "DeepSeek", "Codex" };
+    public static readonly HookProvider[] All = { HookProvider.Claude, HookProvider.Cursor, HookProvider.Codex };
+    public static readonly string[] ShortNames = { "Claude", "Cursor", "Codex" };
 
     public static string Id(HookProvider p)
     {
         switch (p)
         {
             case HookProvider.Cursor: return "cursor";
-            case HookProvider.DeepSeek: return "deepseek";
             case HookProvider.Codex: return "codex";
             default: return "claude";
         }
@@ -31,7 +30,6 @@ static class Providers
         switch (s.Trim().ToLowerInvariant())
         {
             case "cursor": return HookProvider.Cursor;
-            case "deepseek": return HookProvider.DeepSeek;
             case "codex": return HookProvider.Codex;
             default: return HookProvider.Claude;
         }
@@ -42,7 +40,6 @@ static class Providers
         switch (p)
         {
             case HookProvider.Cursor: return "Cursor";
-            case HookProvider.DeepSeek: return "DeepSeek";
             case HookProvider.Codex: return "Codex";
             default: return "Claude Code";
         }
@@ -54,8 +51,6 @@ static class Providers
         {
             case HookProvider.Cursor:
                 return "اكبس «اربط» وخلاص — Clawd بيكتب إعدادات Cursor لحاله، بدون ما تعدّل أي ملف. بعدين أعد تشغيل الـ Agent. الموافقات بتضل جوا Cursor؛ Clawd بيوريك حالة الجلسات والمزاج.";
-            case HookProvider.DeepSeek:
-                return "اكبس «اربط» وخلاص — Clawd بيربط DeepSeek لحاله. إذا سألك عن ثقة المجلد وافق، وبعدين أعد تشغيل الجلسة.";
             case HookProvider.Codex:
                 return "اكبس «اربط» وخلاص — Clawd بيكتب hooks لـ Codex. بعدين افتح Codex وشغّل /hooks ووثّق (trust) أوامر Clawd؛ بدون trust ما بتشتغل.";
             default:
@@ -70,8 +65,6 @@ static class Providers
         {
             case HookProvider.Cursor:
                 return "رح يربط Clawd مع Cursor تلقائياً (بيكتب hooks عندك).\nما في حاجة تعدّل ملفات بإيدك.\n\nمنكمل؟";
-            case HookProvider.DeepSeek:
-                return "رح يربط Clawd مع DeepSeek تلقائياً.\nما في حاجة تعدّل ملفات بإيدك.\n\nمنكمل؟";
             case HookProvider.Codex:
                 return "رح يربط Clawd مع Codex تلقائياً.\nبعد الربط لازم توثّق الـ hooks من جوا Codex بـ /hooks.\n\nمنكمل؟";
             default:
@@ -86,7 +79,7 @@ static class Providers
 
     public static bool SupportsStatusLine(HookProvider p)
     {
-        return p == HookProvider.Claude || p == HookProvider.DeepSeek;
+        return p == HookProvider.Claude;
     }
 
     public static string SettingsPath(HookProvider p)
@@ -99,12 +92,6 @@ static class Providers
                     string o = Environment.GetEnvironmentVariable("CLAWD_CURSOR_HOOKS");
                     if (!string.IsNullOrEmpty(o)) return o;
                     return Path.Combine(home, ".cursor", "hooks.json");
-                }
-            case HookProvider.DeepSeek:
-                {
-                    string o = Environment.GetEnvironmentVariable("CLAWD_DEEPSEEK_SETTINGS");
-                    if (!string.IsNullOrEmpty(o)) return o;
-                    return Path.Combine(home, ".deepseeker-code", "settings.json");
                 }
             case HookProvider.Codex:
                 {
@@ -169,7 +156,6 @@ static class Providers
             switch (p)
             {
                 case HookProvider.Cursor: return InstallCursor(exePath);
-                case HookProvider.DeepSeek: return InstallFlatSettings(p, exePath, true);
                 case HookProvider.Codex: return InstallNested(p, exePath, false, true);
                 default: return InstallNested(p, exePath, true, true);
             }
@@ -183,12 +169,13 @@ static class Providers
 
     public static bool Remove(HookProvider p)
     {
+        // a config without Clawd in it is left alone (no rewrite, no backup, no parse errors on JSONC)
+        if (!IsInstalled(p)) return true;
         try
         {
             switch (p)
             {
                 case HookProvider.Cursor: return RemoveCursor();
-                case HookProvider.DeepSeek: return RemoveFlatSettings(p, true);
                 case HookProvider.Codex: return RemoveNested(p, false);
                 default: return RemoveNested(p, true);
             }
@@ -312,8 +299,9 @@ static class Providers
         "Notification", "Stop", "SubagentStart", "SubagentStop", "SessionEnd"
     };
 
+    // Codex has no PostToolUseFailure or Notification event
     static readonly string[] CodexEvents = {
-        "SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure",
+        "SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse",
         "Stop", "SubagentStart", "SubagentStop", "SessionEnd"
     };
 
@@ -337,7 +325,9 @@ static class Providers
             Dictionary<string, object> h = new Dictionary<string, object>();
             h["type"] = "command";
             h["command"] = command;
-            h["timeout"] = ev == "PermissionRequest" ? Config.ApproveSeconds[cfg.ApproveWait] + 15 : 10;
+            h["timeout"] = ev == "PermissionRequest" ? Config.ApproveSeconds[cfg.ApproveWait] + 15
+                         : ev == "SessionEnd" && p == HookProvider.Codex ? 3   // Codex caps SessionEnd hooks at 3 s
+                         : 10;
             Dictionary<string, object> group = new Dictionary<string, object>();
             if (ev == "PreToolUse" || ev == "PostToolUse" || ev == "PostToolUseFailure" || ev == "PermissionRequest")
                 group["matcher"] = "*";
@@ -347,8 +337,9 @@ static class Providers
             arr.Add(group);
         }
 
-        if (SupportsApprove(p) && cfg.ApproveFromPet)
+        if (p == HookProvider.Claude && cfg.ApproveFromPet)
         {
+            // AskUserQuestion is a Claude Code tool, so only Claude gets this hook
             Dictionary<string, object> h = new Dictionary<string, object>();
             h["type"] = "command";
             h["command"] = "\"" + exePath.Replace('\\', '/') + "\" hook ask";
@@ -383,65 +374,6 @@ static class Providers
         if (hooks != null)
         {
             StripNested(hooks);
-            if (hooks.Count == 0) settings.Remove("hooks");
-        }
-        SaveJson(path, settings, raw);
-        return true;
-    }
-
-    // ---------------------------------------------------------------- DeepSeek flat settings.json
-
-    static readonly string[] DeepSeekEvents = {
-        "SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure",
-        "Stop", "SubagentStart", "SubagentStop", "SessionEnd"
-    };
-
-    static bool InstallFlatSettings(HookProvider p, string exePath, bool withStatusLine)
-    {
-        string path = SettingsPath(p);
-        string raw;
-        Dictionary<string, object> settings = LoadJson(path, out raw);
-        Dictionary<string, object> hooks = settings.ContainsKey("hooks") ? settings["hooks"] as Dictionary<string, object> : null;
-        if (hooks == null) { hooks = new Dictionary<string, object>(); settings["hooks"] = hooks; }
-        StripFlat(hooks);
-
-        string command = HookCommand(exePath);
-        foreach (string ev in DeepSeekEvents)
-        {
-            Dictionary<string, object> h = new Dictionary<string, object>();
-            h["type"] = "command";
-            h["command"] = command;
-            h["timeout"] = 10;
-            if (ev == "PreToolUse" || ev == "PostToolUse" || ev == "PostToolUseFailure") h["matcher"] = "*";
-            ArrayList arr = hooks.ContainsKey(ev) ? hooks[ev] as ArrayList : null;
-            if (arr == null) { arr = new ArrayList(); hooks[ev] = arr; }
-            arr.Add(h);
-        }
-
-        if (withStatusLine && (!settings.ContainsKey("statusLine") || OursStatusLine(settings)))
-        {
-            Dictionary<string, object> sl = new Dictionary<string, object>();
-            sl["type"] = "command";
-            sl["command"] = StatusCommand(exePath);
-            sl["padding"] = 0;
-            settings["statusLine"] = sl;
-        }
-
-        SaveJson(path, settings, raw);
-        return true;
-    }
-
-    static bool RemoveFlatSettings(HookProvider p, bool withStatusLine)
-    {
-        string path = SettingsPath(p);
-        if (!File.Exists(path)) return true;
-        string raw;
-        Dictionary<string, object> settings = LoadJson(path, out raw);
-        Dictionary<string, object> hooks = settings.ContainsKey("hooks") ? settings["hooks"] as Dictionary<string, object> : null;
-        if (withStatusLine && OursStatusLine(settings)) settings.Remove("statusLine");
-        if (hooks != null)
-        {
-            StripFlat(hooks);
             if (hooks.Count == 0) settings.Remove("hooks");
         }
         SaveJson(path, settings, raw);
