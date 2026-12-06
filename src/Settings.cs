@@ -527,7 +527,7 @@ class SettingsForm : Form
             new[] { "whistle", "يصفّر ويتمشّى" }, new[] { "pounce", "ينقض عالماوس" },
             new[] { "slip", "يتزحلق عالنافذة لما تحرّكها" }, new[] { "friend", "صاحبه بيزوره" },
             new[] { "collect", "بيلاقي أغراض لمجموعته" }, new[] { "kick", "يركل (كاراتيه)" },
-            new[] { "hookah", "يدخّن شيشة (أغلب الوقت بالمسا)" },
+            new[] { "hookah", "يدخّن شيشة (من 2 الظهر لـ 2 الفجر)" },
         };
         Act[] acts = { Act.Dance, Act.Juggle, Act.Read, Act.Sleep, Act.Yawn, Act.Wave, Act.Run, Act.Chase, Act.Peek, Act.Hiccup, Act.ClimbWindow, Act.Climb, Act.Coffee,
                        Act.Plane, Act.Sneeze, Act.Workout, Act.Whistle, Act.Pounce, Act.ClimbWindow, Act.Friend, Act.Find, Act.Kick, Act.Hookah };

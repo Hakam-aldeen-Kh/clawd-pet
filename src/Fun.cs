@@ -181,7 +181,7 @@ partial class PetForm
         w[Act.Workout] = 1;
         w[Act.Kick] = m == Mood.Happy ? 3 : m == Mood.Sleepy ? 0 : 1.5;
         int hr = DateTime.Now.Hour;
-        w[Act.Hookah] = hr >= 18 || hr < 2 ? 4 : 1;   // mostly in the evening
+        if (hr >= 14 || hr < 2) w[Act.Hookah] = 4;   // on its own only from 2 pm to 2 am (the menu and settings still start it any time)
         if (Cfg.Still) return;
         w[Act.Whistle] = m == Mood.Happy ? 6 : m == Mood.Bored || m == Mood.Sleepy ? 0 : 3;
         if (onPlatform) return;
