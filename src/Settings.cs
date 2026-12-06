@@ -526,11 +526,11 @@ class SettingsForm : Form
             new[] { "sneeze", "يعطس" }, new[] { "workout", "تمارين (وكل ساعة بيذكّرك)" },
             new[] { "whistle", "يصفّر ويتمشّى" }, new[] { "pounce", "ينقض عالماوس" },
             new[] { "slip", "يتزحلق عالنافذة لما تحرّكها" }, new[] { "friend", "صاحبه بيزوره" },
-            new[] { "collect", "بيلاقي أغراض لمجموعته" }, new[] { "kick", "يركل (كاراتيه)" },
+            new[] { "collect", "بيلاقي أغراض لمجموعته" },
             new[] { "hookah", "يدخّن شيشة (من 2 الظهر لـ 2 الفجر)" },
         };
         Act[] acts = { Act.Dance, Act.Juggle, Act.Read, Act.Sleep, Act.Yawn, Act.Wave, Act.Run, Act.Chase, Act.Peek, Act.Hiccup, Act.ClimbWindow, Act.Climb, Act.Coffee,
-                       Act.Plane, Act.Sneeze, Act.Workout, Act.Whistle, Act.Pounce, Act.ClimbWindow, Act.Friend, Act.Find, Act.Kick, Act.Hookah };
+                       Act.Plane, Act.Sneeze, Act.Workout, Act.Whistle, Act.Pounce, Act.ClimbWindow, Act.Friend, Act.Find, Act.Hookah };
         List<Control> rows = new List<Control>();
         for (int i = 0; i < defs.Length; i++)
         {

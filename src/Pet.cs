@@ -11,12 +11,13 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 enum Act { Idle, Look, Walk, Run, Sit, Sleep, Yawn, Dance, Juggle, Read, Wave, Peek, Chase, Hiccup, Jump, Eat, Dizzy, Petted, ClimbWindow, JumpDown, Climb, Coffee, Ball,
-    Plane, Sneeze, Workout, Whistle, Pounce, Sulk, Hide, Friend, Find, Kick, Hookah }
+    Plane, Sneeze, Workout, Whistle, Pounce, Sulk, Hide, Friend, Find, Hookah }
 
 class Particle
 {
     public float X, Y, VX, VY;
     public int Life, MaxLife, Kind; // 0 confetti, 1 heart, 2 z, 3 !, 4 note, 5 dust, 7 crumb, 8 steam, 9 rain, 10 snow, 11 smoke puff, 12 smoke ring
+    public int Seed;                // gives each smoke puff its own ragged edge
     public Color C;
 }
 
@@ -361,7 +362,6 @@ partial class PetForm : Form
             Item("اعمل طيارة ورق", () => Try(Act.Plane)),
             Item("اعطس", () => Try(Act.Sneeze)),
             Item("تمرّن", () => Try(Act.Workout)),
-            Item("اركل", () => Try(Act.Kick)),
             Item("دخّن شيشة", () => Try(Act.Hookah)),
             Item("صفّر وتمشّى", () => Try(Act.Whistle)),
             Item("انقض عالماوس", () => Try(Act.Pounce)),
@@ -1423,7 +1423,7 @@ partial class PetForm : Form
     void Spawn(int kind, float x, float y, float vxx, float vyy, int life, Color c)
     {
         Particle p = new Particle();
-        p.Kind = kind; p.X = x; p.Y = y; p.VX = vxx; p.VY = vyy; p.Life = p.MaxLife = life; p.C = c;
+        p.Kind = kind; p.X = x; p.Y = y; p.VX = vxx; p.VY = vyy; p.Life = p.MaxLife = life; p.C = c; p.Seed = rnd.Next();
         particles.Add(p);
     }
 
@@ -1707,6 +1707,50 @@ partial class PetForm : Form
         return x;
     }
 
+    /// Smoke is drawn on a grid of square cells, each filled once, so the see-through colour stays even
+    /// (overlapping rectangles would leave darker patches). Puffs get a ragged edge from the particle's seed.
+    void DrawSmoke(Graphics g, Particle p, int c)
+    {
+        int age = p.MaxLife - p.Life;
+        float frac = p.Life / (float)p.MaxLife;
+        float fade = Math.Min(1f, frac * 1.8f) * Math.Min(1f, 0.35f + age / 6f);
+        int cell = Math.Max(2, c * 3 / 4);
+        float cx = p.X, cy = p.Y;
+        if (p.Kind == 11)
+        {
+            float r = (0.7f + age * 0.045f) * c / cell;   // radius in cells
+            int n = (int)Math.Ceiling(r + 1);
+            int edge = (int)(150 * fade), core = (int)(190 * fade);
+            using (SolidBrush be = new SolidBrush(Color.FromArgb(Math.Max(0, Math.Min(255, edge)), p.C)))
+            using (SolidBrush bc = new SolidBrush(Color.FromArgb(Math.Max(0, Math.Min(255, core)), p.C)))
+                for (int j = -n; j <= n; j++)
+                    for (int i = -n; i <= n; i++)
+                    {
+                        double d = Math.Sqrt(i * i + j * j * 1.25);
+                        // a little noise on the rim, fixed per particle and cell so it does not flicker
+                        int h = unchecked(p.Seed * 31 + i * 7919 + j * 104729);
+                        double rim = r + ((h >> 4) & 7) / 7.0 * 0.9 - 0.45;
+                        if (d > rim) continue;
+                        g.FillRectangle(d < r * 0.5 ? bc : be, (int)cx + i * cell - cell / 2, (int)cy + j * cell - cell / 2, cell, cell);
+                    }
+        }
+        else
+        {
+            float r = (1.2f + age * 0.06f) * c / cell;   // half the ring's width, in cells
+            const double squash = 0.5;                   // seen from the side, so it is an oval
+            int n = (int)Math.Ceiling(r + 1);
+            int a = (int)(170 * fade);
+            using (SolidBrush b = new SolidBrush(Color.FromArgb(Math.Max(0, Math.Min(255, a)), p.C)))
+                for (int j = -n; j <= n; j++)
+                    for (int i = -n; i <= n; i++)
+                    {
+                        double d = Math.Sqrt(i * i + (j / squash) * (j / squash));
+                        if (Math.Abs(d - r) > 0.75) continue;
+                        g.FillRectangle(b, (int)cx + i * cell - cell / 2, (int)cy + j * cell - cell / 2, cell, cell);
+                    }
+        }
+    }
+
     void DrawParticles(Graphics g)
     {
         int c = Math.Max(2, S * 2 / 3);
@@ -1736,32 +1780,10 @@ partial class PetForm : Form
                     case 7: g.FillRectangle(b, x, y, Math.Max(1, c / 2), Math.Max(1, c / 2)); break;
                     case 9: g.FillRectangle(b, x, y, Math.Max(1, c / 3), c * 2); break;
                     case 10: g.FillRectangle(b, x, y, Math.Max(1, c / 2), Math.Max(1, c / 2)); break;
-                    case 11: // smoke puff: grows and fades
-                    case 12: // smoke ring: a hollow square that widens and fades
-                        {
-                            int age = p.MaxLife - p.Life;
-                            float frac = p.Life / (float)p.MaxLife;
-                            int a = (int)(200 * Math.Min(1f, frac * 1.6f) * Math.Min(1f, age / 4f + 0.25f));
-                            using (SolidBrush sb = new SolidBrush(Color.FromArgb(Math.Max(0, Math.Min(255, a)), p.C)))
-                            {
-                                if (p.Kind == 11)
-                                {
-                                    int s = c * 2 + (int)(age * 0.12f * c);
-                                    g.FillRectangle(sb, x - s / 2, y - s / 2, s, s);
-                                    g.FillRectangle(sb, x - s / 2 - c / 2, y - s / 4, s / 2, s / 2);
-                                    g.FillRectangle(sb, x + s / 4, y - s / 2 - c / 2, s / 2, s / 2);
-                                }
-                                else
-                                {
-                                    int s = c * 3 + (int)(age * 0.35f * c), t = Math.Max(1, c / 2);
-                                    g.FillRectangle(sb, x - s / 2, y - s / 3, s, t);
-                                    g.FillRectangle(sb, x - s / 2, y + s / 3 - t, s, t);
-                                    g.FillRectangle(sb, x - s / 2, y - s / 3, t, s * 2 / 3);
-                                    g.FillRectangle(sb, x + s / 2 - t, y - s / 3, t, s * 2 / 3);
-                                }
-                            }
-                            break;
-                        }
+                    case 11: // smoke puff: a soft round cloud that grows and fades as it rises
+                    case 12: // smoke ring: a thin oval that widens and fades
+                        DrawSmoke(g, p, c);
+                        break;
                     case 8: // steam
                         {
                             int sx = x + (int)(Math.Sin((p.MaxLife - p.Life) * 0.3) * c);
