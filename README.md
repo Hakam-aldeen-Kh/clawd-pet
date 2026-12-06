@@ -1,6 +1,6 @@
 # Clawd
 
-A pixel-art desktop pet for Windows that lives above your taskbar and follows your Claude Code sessions.
+A pixel-art desktop pet for Windows that lives above your taskbar and follows your coding-agent sessions (Claude Code, Cursor and Codex).
 
 ## What it does
 
@@ -42,6 +42,8 @@ Run `ClawdPet-Setup.exe` (from a release, or `dist\` after `release.ps1`). It op
 4. adds hooks and a status line to `~/.claude/settings.json` (a backup is saved as `settings.json.bak-clawdpet`),
 5. starts it with Windows (optional).
 
+Link **Cursor** or **Codex** afterwards from Settings → **حالة الوكيل** (pick the agent, read the short guide, then Connect). Connecting one agent does not remove the others. Uninstall clears Clawd hooks from each agent it was linked to and leaves the other configs untouched.
+
 `ClawdPet-Setup.exe /S` installs silently with the same defaults. Running setup again updates the app in place.
 
 **Your pet's data is kept.** Its level, XP, collection, settings and history live in `%LOCALAPPDATA%\ClawdPet` (`config.txt`, `history.txt`). They survive reinstalls and updates, and uninstalling keeps them unless you tick "delete its data", so a reinstall brings the same pet back. `config.txt` is written atomically with the previous copy kept as `config.txt.bak`.
@@ -72,15 +74,24 @@ builds `dist\ClawdPet-Setup.exe` and `dist\SHA256SUMS.txt`, and prints the `gh r
 | `ClawdPet.exe do seek` / `do snowball` | start hide & seek / give it a snowball (`do plane`, `do friend`, `do find`, ... work too) |
 | `ClawdPet.exe do what`                 | show the "what did Claude do?" summary of the last finished session                       |
 | `ClawdPet.exe pomo`                    | start / stop a pomodoro                                                                   |
-| `ClawdPet.exe hook`                    | Claude Code hook entry point (reads JSON from stdin)                                      |
+| `ClawdPet.exe hook`                    | agent hook entry point for Claude Code, Cursor and Codex (reads JSON from stdin)          |
 | `ClawdPet.exe statusline`              | Claude Code status line entry point                                                       |
+
+## Supported agents
+
+| Agent       | Config Clawd writes                                        | Notes                                                                                                   |
+| ----------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Claude Code | `~/.claude/settings.json`                                  | linked on install; hooks + status line (plan limits); answer permissions and questions from the bubble |
+| Cursor      | `~/.cursor/hooks.json`                                     | sessions and moods; approvals stay in Cursor                                                            |
+| Codex       | `$CODEX_HOME/hooks.json` (default `~/.codex/hooks.json`)   | trust Clawd's hooks with `/hooks` in Codex first; the bubble answers permission requests (not questions) |
 
 ## Source layout
 
 | File                                                |                                                                                                      |
 | --------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
 | `src/Program.cs`                                    | entry point and commands                                                                             |
-| `src/Hooks.cs`                                      | Claude Code hooks, session files, settings.json installer                                            |
+| `src/Hooks.cs`                                      | hook runtime, session files, event names from each agent                                             |
+| `src/Providers.cs`                                  | hook installers for Claude Code, Cursor and Codex                                                    |
 | `src/Approve.cs`                                    | answering permission requests from the bubble                                                        |
 | `src/PetMore.cs`                                    | shortcuts, session quick actions, turn summary popup, update prompts                                 |
 | `src/Fun.cs`                                        | the newer actions, reactions to Claude, holidays, weather, collection, friend, snowball, hide & seek |

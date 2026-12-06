@@ -1,6 +1,6 @@
-# Removes ClawdPet: stops it, removes its hooks from ~/.claude/settings.json, the startup entry,
-# the Start Menu / desktop shortcuts and the Settings > Apps entry. The pet's data (level, collection,
-# settings) stays in %LOCALAPPDATA%\ClawdPet unless -WipeData is given.
+# Removes ClawdPet: stops it, removes its hooks from the Claude / Cursor / Codex configs it was linked to,
+# the startup entry, the Start Menu / desktop shortcuts and the Settings > Apps entry. The pet's
+# data (level, collection, settings) stays in %LOCALAPPDATA%\ClawdPet unless -WipeData is given.
 param([switch]$WipeData)
 $dest = Join-Path $env:LOCALAPPDATA 'ClawdPet'
 $exe = Join-Path $dest 'ClawdPet.exe'

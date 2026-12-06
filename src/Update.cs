@@ -117,13 +117,8 @@ static class Updater
             try { Process.Start(dest); } catch { }
             return 1;
         }
-        // a new version may listen to more hook events
-        try
-        {
-            if (File.Exists(Paths.ClaudeSettings) && File.ReadAllText(Paths.ClaudeSettings).IndexOf("ClawdPet.exe", StringComparison.OrdinalIgnoreCase) >= 0)
-                HookInstaller.Install(dest);
-        }
-        catch { }
+        // a new version may listen to more hook events — refresh every agent Clawd is already linked to
+        try { Providers.ReinstallInstalled(dest); } catch { }
         ProcessStartInfo si = new ProcessStartInfo(dest, "updated");
         si.UseShellExecute = false;
         Process.Start(si);

@@ -122,7 +122,7 @@ static class Installer
             }
             if (last != null) throw last;
         }
-        if (hooks && !HookInstaller.Install(Dest)) throw new Exception("ما قدرت عدّل ~/.claude/settings.json");
+        if (hooks && !Providers.Install(HookProvider.Claude, Dest)) throw new Exception("ما قدرت عدّل ~/.claude/settings.json");
         using (RegistryKey k = Registry.CurrentUser.CreateSubKey(RunKey))
         {
             if (startup) k.SetValue("ClawdPet", "\"" + Dest + "\"");
@@ -191,7 +191,7 @@ static class Installer
     public static void DoUninstall(bool wipeData)
     {
         StopRunning();
-        HookInstaller.Remove();
+        Providers.RemoveAll();
         try { using (RegistryKey k = Registry.CurrentUser.CreateSubKey(RunKey)) k.DeleteValue("ClawdPet", false); } catch { }
         try { Registry.CurrentUser.DeleteSubKeyTree(UninstallKey); } catch { }
         try { if (File.Exists(StartMenuLink)) File.Delete(StartMenuLink); } catch { }

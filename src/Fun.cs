@@ -158,7 +158,8 @@ partial class PetForm
                 // settings.json may hold the path with forward slashes or with JSON-escaped backslashes
                 foreach (string form in new[] { exe, exe.Replace('\\', '/'), exe.Replace("\\", "\\\\") })
                     if (txt.IndexOf(form, StringComparison.OrdinalIgnoreCase) >= 0) ours = true;
-                if (ours && txt.IndexOf("PostToolUseFailure", StringComparison.Ordinal) < 0) HookInstaller.Install(exe);
+                if (ours && txt.IndexOf("PostToolUseFailure", StringComparison.Ordinal) < 0)
+                    Providers.Install(HookProvider.Claude, exe);
             }
             catch { }
         });

@@ -51,6 +51,8 @@ class Config
     // answer Claude Code's permission requests from the bubble (opt-in)
     public bool ApproveFromPet;
     public int ApproveWait = 1;
+    // which agent backend the settings page is showing (claude / cursor / codex)
+    public string HookProvider = "claude";
     public static readonly int[] ApproveSeconds = { 15, 30, 60 };
     // all sounds off at once (the sound pack is kept for when they come back)
     public bool Muted;
@@ -241,6 +243,7 @@ class Config
                     case "weathercity": c.WeatherCity = v; break;
                     case "collection": c.Collection = v; break;
                     case "approvewait": c.ApproveWait = Math.Max(0, Math.Min(ApproveSeconds.Length - 1, n)); break;
+                    case "hookprovider": c.HookProvider = Providers.Id(Providers.Parse(v)); break;
                 }
             }
         }
@@ -324,6 +327,7 @@ class Config
             w("updaterepo", UpdateRepo ?? "");
             w("updateseen", UpdateSeen ?? "");
             w("approvewait", ApproveWait.ToString());
+            w("hookprovider", Providers.Id(Providers.Parse(HookProvider)));
             w("holidays", B(Holidays));
             w("born", Born ?? "");
             w("holidayday", HolidayDay ?? "");
